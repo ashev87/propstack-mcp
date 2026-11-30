@@ -404,6 +404,19 @@ npm run build    # tsc → dist/
 npm start        # requires PROPSTACK_API_KEY
 ```
 
+### Releasing
+
+```bash
+npm version minor          # or patch / major: bumps package.json and server.json, commits, tags
+git push --follow-tags     # the tag starts .github/workflows/release.yml
+```
+
+The release workflow checks that the tag matches both files, builds and tests,
+publishes to npm through trusted publishing (no npm token in the repo),
+publishes `server.json` to the MCP registry and creates a GitHub release with
+the CHANGELOG section. `docker-publish.yml` pushes the Docker image to GHCR.
+Write the CHANGELOG entry before running `npm version`.
+
 ### Project Structure
 
 ```
