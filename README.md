@@ -62,18 +62,31 @@ Add to your project's `.mcp.json`:
 }
 ```
 
-### 2c. ChatGPT and claude.ai (web / mobile)
+### 2c. claude.ai (web / mobile), ChatGPT and n8n: remote mode
 
-These clients only connect to **remote** MCP servers over an HTTPS URL. They
-cannot start a local `npx` command, so this server can't be added to them
-directly — use Claude Desktop, Claude Code, Cursor or another local client
-instead.
+Clients in the cloud cannot start a local `npx` command. They connect to a
+**remote** MCP server over HTTPS. Since v1.3.0 this server has a remote mode
+(Streamable HTTP) with token authentication:
 
-If you need ChatGPT or the claude.ai apps, the server has to run behind an
-authenticated HTTPS endpoint. **Do not** expose it through an open tunnel or
-an unauthenticated stdio-to-HTTP bridge: anyone with the URL would get full
-read/write access to your CRM with your API key. Open an issue if you need a
-hosted setup.
+```bash
+export PROPSTACK_API_KEY=your_api_key_here
+export MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+npx -y propstack-mcp-server --http --port 3000
+# → http://127.0.0.1:3000/mcp   (health check: /health)
+```
+
+Put it behind HTTPS and add `https://your-domain/mcp` as a custom connector in
+Claude, with the request header `Authorization: Bearer <MCP_AUTH_TOKEN>`. It
+then works in Claude on the web, desktop and **mobile**.
+
+**Self-hosting for teams:** [`deploy/`](deploy/README.md) runs the MCP server,
+n8n and automatic HTTPS (Caddy) on one server with a single
+`docker compose up -d`. See [Self-hosting](#self-hosting-for-teams) below.
+
+The HTTP mode refuses to start without `MCP_AUTH_TOKEN`: anyone with the URL
+would otherwise get full read/write access to your CRM. **Do not** put the
+stdio server behind an unauthenticated stdio-to-HTTP bridge or an open tunnel
+for the same reason.
 
 ### 2d. Cursor IDE
 
@@ -265,6 +278,52 @@ Get your Propstack API key:
 | `delete_webhook` | Remove a webhook subscription |
 | `get_contact_favorites` | Get properties a contact has favorited |
 
+## Self-hosting for teams
+
+### Remote mode settings
+
+| Variable / flag | Default | What it does |
+|---|---|---|
+| `--http` / `MCP_TRANSPORT=http` | stdio | Serve Streamable HTTP instead of stdio |
+| `--port` / `PORT` | `3000` | HTTP port |
+| `--host` / `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker) |
+| `MCP_PATH` | `/mcp` | Endpoint path |
+| `MCP_AUTH_TOKEN` | required | Bearer token(s); comma-separated to rotate without downtime; at least 24 characters |
+| `MCP_ALLOW_NO_AUTH` | `false` | Run without a token, only behind your own authentication |
+| `MCP_ALLOWED_HOSTS` | none | Allowed `Host` headers, comma-separated (DNS-rebinding protection) |
+| `MCP_MAX_BODY_MB` | `25` | Request size limit (image and document uploads are base64) |
+
+The HTTP mode is stateless: every request gets a fresh server, so restarts
+lose nothing and several instances can run behind a load balancer. Each
+request is logged with method, tool name, status and duration, never with
+arguments or results.
+
+### Docker
+
+```bash
+docker build -t propstack-mcp .
+docker run -p 3000:3000 -e PROPSTACK_API_KEY=... -e MCP_AUTH_TOKEN=... propstack-mcp
+```
+
+[`deploy/`](deploy/README.md) has a complete Compose stack (MCP server + n8n +
+Postgres + Caddy with Let's Encrypt) and a step-by-step guide.
+
+### Limiting tools
+
+Works in both stdio and HTTP mode:
+
+| Variable | Effect |
+|---|---|
+| `PROPSTACK_READONLY=true` | Only read tools (search, get, list, match, reports). No create, update, send, upload or delete |
+| `PROPSTACK_TOOLS=a,b,c` | Only these tools |
+| `PROPSTACK_DISABLED_TOOLS=x,y` | Never these tools, e.g. `delete_contact,send_email` |
+
+A common team setup: Claude gets a **read-only** connector, and writes go
+through a few fixed n8n workflows that check the data and log every run.
+
+Every tool now carries MCP annotations (`title`, `readOnlyHint`,
+`destructiveHint`), so clients like Claude can ask before write and delete calls.
+
 ## Example Conversations / Beispiel-Konversationen
 
 ### Morning Briefing / Morgen-Briefing
@@ -331,7 +390,9 @@ Die Tools, die personenbezogene Daten in groesserem Umfang zurueckgeben — `sea
 
 ### Audit-Logging / Zugriffskontrolle
 
-Protokollierung von Zugriffen und Zugriffskontrolle liegen in der Verantwortung des Verantwortlichen — etwa ueber die Berechtigungssteuerung von Propstack (API-Schluessel-Berechtigungen) oder ueber Protokollierung auf Client- bzw. Sitzungsebene. Da der Server zustandslos ist und lokal beim jeweiligen Nutzer laeuft, ist eine solche Protokollierung nicht im Werkzeug selbst enthalten.
+Protokollierung von Zugriffen und Zugriffskontrolle liegen in der Verantwortung des Verantwortlichen — etwa ueber die Berechtigungssteuerung von Propstack (API-Schluessel-Berechtigungen) oder ueber Protokollierung auf Client- bzw. Sitzungsebene. Im stdio-Modus laeuft der Server zustandslos und lokal beim jeweiligen Nutzer; eine solche Protokollierung ist dort nicht im Werkzeug selbst enthalten.
+
+Im Remote-Modus (HTTP) schreibt der Server pro Anfrage eine Logzeile mit Methode, Tool-Name, Statuscode und Dauer, ohne Argumente oder Ergebnisse. Wer den Server selbst betreibt (z. B. mit `deploy/`), ist fuer diesen Server Verantwortlicher bzw. Auftragsverarbeiter und braucht gegebenenfalls einen eigenen AVV. Mit `PROPSTACK_READONLY` und `PROPSTACK_TOOLS` laesst sich der Zugriff auf das Noetige beschraenken (Art. 25 DSGVO).
 
 ## Development
 
@@ -347,7 +408,11 @@ npm start        # requires PROPSTACK_API_KEY
 
 ```
 src/
-  index.ts                 # Server entry point (stdio transport)
+  index.ts                 # Entry point: picks stdio or HTTP
+  server.ts                # Builds the MCP server and registers the tools
+  http.ts                  # Streamable HTTP endpoint, bearer auth, /health
+  config.ts                # Flags and environment variables
+  tool-policy.ts           # Read-only mode, tool allow/deny lists, annotations
   propstack-client.ts      # HTTP client with auth, retry, error handling
   types/
     propstack.ts           # TypeScript interfaces for all API responses

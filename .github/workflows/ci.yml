@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t propstack-mcp:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name mcp -p 3000:3000 -e MCP_AUTH_TOKEN=$(openssl rand -hex 32) propstack-mcp:ci
+          for i in $(seq 1 20); do curl -fs localhost:3000/health && exit 0; sleep 1; done
+          docker logs mcp; exit 1
+      - name: Compose file is valid
+        run: cd deploy && cp .env.example .env && docker compose config -q
