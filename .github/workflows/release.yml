@@ -3,10 +3,19 @@ name: Release
 # Push a version tag to publish:   npm version patch && git push --follow-tags
 # Publishes to npm (trusted publishing, no token) and to the MCP registry,
 # and creates a GitHub release. The Docker image is published by docker-publish.yml.
+#
+# Every step can be repeated: a version already on npm, in the MCP registry or
+# released on GitHub is skipped. To finish a release that failed halfway, run
+# this workflow by hand (Actions > Release > Run workflow) with the tag, e.g. v1.3.0.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)publish, e.g. v1.3.0"
+        required: true
 
 permissions:
   contents: write   # create the GitHub release
@@ -15,8 +24,12 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -29,31 +42,54 @@ jobs:
 
       - name: Tag matches package.json and server.json
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="${TAG#v}"
           PKG=$(node -p "require('./package.json').version")
           SRV=$(node -p "require('./server.json').version")
-          echo "tag=$TAG package.json=$PKG server.json=$SRV"
-          [ "$TAG" = "$PKG" ] && [ "$TAG" = "$SRV" ] || { echo "::error::Version mismatch. Use 'npm version' to bump."; exit 1; }
+          echo "tag=$VERSION package.json=$PKG server.json=$SRV"
+          [ "$VERSION" = "$PKG" ] && [ "$VERSION" = "$SRV" ] || { echo "::error::Version mismatch. Use 'npm version' to bump."; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "NAME=$(node -p "require('./package.json').name")" >> "$GITHUB_ENV"
 
       - run: npm ci
       - run: npm run build
       - run: npm test
 
       - name: Publish to npm
-        run: npm publish --access public
+        run: |
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm, skipping."
+          else
+            npm publish --access public
+          fi
+
+      # The MCP registry checks that the npm version exists, and a fresh
+      # publish takes a little while to become visible.
+      - name: Wait until npm serves the new version
+        run: |
+          for i in $(seq 1 30); do
+            npm view "$NAME@$VERSION" version >/dev/null 2>&1 && { echo "visible on npm"; exit 0; }
+            sleep 10
+          done
+          echo "::error::$NAME@$VERSION not visible on npm after 5 minutes"; exit 1
 
       - name: Publish to the MCP registry
+        shell: bash   # -o pipefail, so the exit code of mcp-publisher survives the tee
         run: |
           curl -sL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
+          for i in 1 2 3; do
+            if ./mcp-publisher publish 2>&1 | tee publish.log; then exit 0; fi
+            grep -qiE "already exists|duplicate" publish.log && { echo "Already in the MCP registry, skipping."; exit 0; }
+            sleep 30
+          done
+          exit 1
 
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG exists, skipping."; exit 0; fi
           # Release notes: this version's section of CHANGELOG.md, if there is one.
           awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {p=1; next} p && /^## \[/ {exit} p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md" > notes.md
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$TAG" --title "$TAG" --notes-file notes.md
