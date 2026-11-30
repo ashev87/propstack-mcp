@@ -1,0 +1,15 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# Propstack MCP: add https://{$MCP_DOMAIN}/mcp as a custom connector in Claude.
+{$MCP_DOMAIN} {
+	encode gzip
+	reverse_proxy propstack-mcp:3000
+}
+
+# n8n editor and webhooks.
+{$N8N_DOMAIN} {
+	encode gzip
+	reverse_proxy n8n:5678
+}

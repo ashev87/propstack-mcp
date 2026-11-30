@@ -1,28 +1,11 @@
 #!/usr/bin/env node
 
 import "dotenv/config";
-import { createRequire } from "node:module";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { PropstackClient, V2_BASE } from "./propstack-client.js";
-
-// Single source of truth for the version advertised to MCP clients.
-const require = createRequire(import.meta.url);
-const { version } = require("../package.json") as { version: string };
-import { registerContactTools } from "./tools/contacts.js";
-import { registerPropertyTools } from "./tools/properties.js";
-import { registerTaskTools } from "./tools/tasks.js";
-import { registerDealTools } from "./tools/deals.js";
-import { registerSearchProfileTools } from "./tools/search-profiles.js";
-import { registerProjectTools } from "./tools/projects.js";
-import { registerActivityTools } from "./tools/activities.js";
-import { registerEmailTools } from "./tools/emails.js";
-import { registerDocumentTools } from "./tools/documents.js";
-import { registerRelationshipTools } from "./tools/relationships.js";
-import { registerLookupTools } from "./tools/lookups.js";
-import { registerCompositeTools } from "./tools/composites.js";
-import { registerImageTools } from "./tools/images.js";
-import { registerAdminTools } from "./tools/admin.js";
+import { assertHttpAuthConfigured, loadConfig } from "./config.js";
+import { createMcpHttpServer } from "./http.js";
+import { createServer, VERSION } from "./server.js";
+import { policyFromEnv } from "./tool-policy.js";
 
 // The key is optional at startup so the server can boot and advertise its
 // tools even when no key is configured. This is required by MCP registry
@@ -39,46 +22,48 @@ if (!PROPSTACK_API_KEY) {
   );
 }
 
-const client = new PropstackClient(PROPSTACK_API_KEY);
-
-// A few operations (deleting images, image position / floor-plan flag) are
-// only documented in the Propstack API V2 (beta). V2 accepts the same key.
-const v2Client = new PropstackClient(PROPSTACK_API_KEY, V2_BASE);
-
-const server = new McpServer(
-  {
-    name: "propstack-mcp-server",
-    version,
-  },
-  {
-    capabilities: {
-      tools: {},
-    },
-  },
-);
-
-registerContactTools(server, client);
-registerPropertyTools(server, client);
-registerTaskTools(server, client);
-registerDealTools(server, client);
-registerSearchProfileTools(server, client);
-registerProjectTools(server, client);
-registerActivityTools(server, client);
-registerEmailTools(server, client);
-registerDocumentTools(server, client);
-registerImageTools(server, client, v2Client);
-registerRelationshipTools(server, client);
-registerLookupTools(server, client);
-registerCompositeTools(server, client);
-registerAdminTools(server, client);
-
 async function main() {
+  const config = loadConfig(process.argv.slice(2), process.env);
+  const policy = policyFromEnv(process.env);
+
+  // Build once up front to report which tools the policy exposes, and to
+  // catch names in PROPSTACK_TOOLS / PROPSTACK_DISABLED_TOOLS that match no tool.
+  const first = createServer({ apiKey: PROPSTACK_API_KEY, policy });
+  const known = new Set([...first.tools.registered, ...first.tools.skipped]);
+  const unknown = [...(policy.allow ?? []), ...policy.deny].filter((n) => !known.has(n));
+  if (unknown.length) console.error(`Warning: unknown tool names in the tool lists: ${unknown.join(", ")}`);
+  if (policy.readOnly || policy.allow || policy.deny.size) {
+    console.error(
+      `Tool policy: ${first.tools.registered.length} tools enabled, ${first.tools.skipped.length} disabled` +
+        (policy.readOnly ? " (read-only)" : ""),
+    );
+  }
+
+  if (config.transport === "http") {
+    assertHttpAuthConfigured(config);
+    if (config.authTokens.length === 0) {
+      console.error("Warning: MCP_ALLOW_NO_AUTH is set. The HTTP endpoint accepts requests without a token.");
+    }
+    const http = createMcpHttpServer({
+      config,
+      version: VERSION,
+      makeServer: () => createServer({ apiKey: PROPSTACK_API_KEY, policy }).server,
+    });
+    http.listen(config.port, config.host, () => {
+      console.error(`Propstack MCP server ${VERSION} on http://${config.host}:${config.port}${config.path}`);
+    });
+    const stop = () => http.close(() => process.exit(0));
+    process.on("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    return;
+  }
+
   const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await first.server.connect(transport);
   console.error("Propstack MCP server running on stdio");
 }
 
 main().catch((err) => {
-  console.error("Fatal:", err);
+  console.error("Fatal:", err instanceof Error ? err.message : err);
   process.exit(1);
 });

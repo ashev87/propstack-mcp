@@ -5,7 +5,29 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-11-30
+
 ### Added
+- **Remote mode (Streamable HTTP)**: `--http` or `MCP_TRANSPORT=http` serves
+  the same tools at `/mcp`, so claude.ai on the web and mobile, ChatGPT and
+  n8n can connect to a hosted server. Stateless; `/health` endpoint; one log
+  line per request with method, tool name, status and duration (never
+  arguments).
+- **Bearer-token authentication** for remote mode (`MCP_AUTH_TOKEN`, several
+  tokens for rotation, constant-time check). The server refuses to start in
+  HTTP mode without a token unless `MCP_ALLOW_NO_AUTH=true`.
+- **`MCP_ALLOWED_HOSTS`** for DNS-rebinding protection and **`MCP_MAX_BODY_MB`**
+  (default 25) for uploads.
+- **Tool limits** for stdio and HTTP: `PROPSTACK_READONLY=true`,
+  `PROPSTACK_TOOLS` (allowlist) and `PROPSTACK_DISABLED_TOOLS` (denylist).
+  Unknown names are reported at startup.
+- **MCP tool annotations** on every tool (`title`, `readOnlyHint`,
+  `destructiveHint`, `openWorldHint`), so clients can ask before writes and
+  deletes.
+- **Dockerfile** and a **self-hosting stack** in `deploy/`: MCP server, n8n,
+  Postgres and Caddy with automatic HTTPS, with a step-by-step guide.
+- **CI** (build and tests on Node 18/20/22, Docker smoke test) and a workflow
+  that publishes a Docker image to GHCR on version tags.
 - **`delete_image`** — permanently deletes an image or floor plan. Destructive
   and irreversible; the tool description says so (#13).
 - **`update_image`** can now set an image's `position` and mark it as a floor
@@ -15,6 +37,11 @@ All notable changes to this project are documented here. This project follows
   addresses, names or email text (#13).
 - **`get_email`** — reads one email by activity ID, with an optional `fields`
   whitelist. The body is returned as plain text and capped in length (#13).
+
+### Changed
+- `src/index.ts` is split into `server.ts` (builds the server), `http.ts`,
+  `config.ts` and `tool-policy.ts`. Tool modules are unchanged; stdio
+  behaviour is unchanged.
 
 ### Notes
 - `delete_image` and the `position` / `is_floorplan` options use the Propstack

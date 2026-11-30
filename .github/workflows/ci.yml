@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The test runner (vitest 4) needs Node 20+; Node 18 is covered by the runtime job below.
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  # The package supports Node >= 18 at runtime: build and start the server there.
+  node18-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Start in HTTP mode and check /health
+        run: |
+          MCP_AUTH_TOKEN=$(openssl rand -hex 32) node dist/index.js --http --port 3000 &
+          for i in $(seq 1 20); do curl -fs localhost:3000/health && exit 0; sleep 1; done
+          exit 1
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t propstack-mcp:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name mcp -p 3000:3000 -e MCP_AUTH_TOKEN=$(openssl rand -hex 32) propstack-mcp:ci
+          for i in $(seq 1 20); do curl -fs localhost:3000/health && exit 0; sleep 1; done
+          docker logs mcp; exit 1
+      - name: Compose file is valid
+        run: cd deploy && cp .env.example .env && docker compose config -q
