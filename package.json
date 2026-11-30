@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "inspector": "npx @modelcontextprotocol/inspector -- node dist/index.js",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "version": "node scripts/sync-server-json.mjs && git add server.json"
   },
   "keywords": [
     "mcp",
