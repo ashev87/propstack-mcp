@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.3.1] — 2026-12-03
+
 ### Fixed
 - **Phone numbers were lost** on `create_contact`, `update_contact` and
   `smart_lead_intake`: the tools sent `phone`, which Propstack ignores on

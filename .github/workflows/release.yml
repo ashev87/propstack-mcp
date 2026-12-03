@@ -1,6 +1,8 @@
 name: Release
 
-# Push a version tag to publish:   npm version patch && git push --follow-tags
+# Normally started by auto-release.yml when a PR with [Unreleased] changelog
+# entries is merged into master. By hand: push a version tag
+# (npm version patch && git push --follow-tags) or run it from the Actions tab.
 # Publishes to npm (trusted publishing, no token) and to the MCP registry,
 # and creates a GitHub release. The Docker image is published by docker-publish.yml.
 #
