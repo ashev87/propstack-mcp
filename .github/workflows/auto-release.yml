@@ -1,0 +1,74 @@
+name: Auto release
+
+# Merge a PR into master and this releases it, if CHANGELOG.md has entries
+# under "## [Unreleased]":
+#   1. picks the version bump from the changelog (scripts/release-plan.mjs:
+#      Breaking -> major, Added -> minor, anything else -> patch),
+#   2. runs the tests, bumps package.json/server.json, moves the changelog
+#      entries under the new version, commits "Release vX.Y.Z" and tags it,
+#   3. starts the Release workflow (npm, MCP registry, GitHub release) and the
+#      Docker workflow for that tag.
+# Step 3 is needed because a tag pushed with GITHUB_TOKEN does not trigger
+# other workflows; workflow_dispatch is the exception. Publishing stays in
+# release.yml, so npm trusted publishing keeps working as configured.
+#
+# Nothing under [Unreleased] (docs, CI, refactors) = no release.
+
+on:
+  push:
+    branches: [master]
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # push the release commit and tag
+  actions: write    # start release.yml and docker-publish.yml
+
+jobs:
+  release:
+    # Skip the push made by this workflow itself.
+    if: "!startsWith(github.event.head_commit.message, 'Release v')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Anything to release?
+        id: plan
+        run: node scripts/release-plan.mjs >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        if: steps.plan.outputs.bump != ''
+        run: npm ci && npm run build && npm test
+
+      - name: Bump version, update changelog, commit and tag
+        if: steps.plan.outputs.bump != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version "${{ steps.plan.outputs.bump }}" --no-git-tag-version
+          VERSION=$(node -p "require('./package.json').version")
+          node scripts/sync-server-json.mjs
+          node scripts/changelog-release.mjs "$VERSION"
+          git add package.json package-lock.json server.json CHANGELOG.md
+          git commit -m "Release v$VERSION"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin HEAD:master "v$VERSION"
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
+
+      - name: Start publishing
+        if: steps.plan.outputs.bump != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run release.yml -f tag="$TAG"
+          gh workflow run docker-publish.yml -f tag="$TAG"
+          echo "Started Release and Docker workflows for $TAG" >> "$GITHUB_STEP_SUMMARY"
