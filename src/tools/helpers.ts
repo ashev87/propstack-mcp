@@ -308,3 +308,61 @@ export function applyCustomFilters(
   }
   return out;
 }
+
+// ── Phone numbers ────────────────────────────────────────────────────
+
+/**
+ * Propstack stores phone numbers in four fields. `phone` appears in API
+ * responses but is ignored on write, so a number sent as `phone` is lost
+ * without an error.
+ */
+export const PHONE_FIELDS = ["home_phone", "home_cell", "office_phone", "office_cell"] as const;
+
+/** German mobile numbers start with 015, 016 or 017 (also as +49 15…, 0049 15…). */
+export function isGermanMobile(phone: string): boolean {
+  let digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("0049")) digits = "0" + digits.slice(4);
+  else if (digits.startsWith("49") && phone.trim().startsWith("+")) digits = "0" + digits.slice(2);
+  return /^01[567]/.test(digits);
+}
+
+/**
+ * Turn the `phone` shortcut into a field Propstack actually stores:
+ * home_cell for a German mobile number, otherwise home_phone. A field the
+ * caller set explicitly is never overwritten. Returns a new object without `phone`.
+ */
+export function mapPhoneShortcut<T extends { phone?: string | undefined } & Partial<Record<(typeof PHONE_FIELDS)[number], string | undefined>>>(
+  fields: T,
+): Omit<T, "phone"> {
+  const { phone, ...rest } = fields;
+  if (!phone) return rest;
+  const target = isGermanMobile(phone) ? "home_cell" : "home_phone";
+  const out = rest as Record<string, unknown>;
+  if (out[target] === undefined) out[target] = phone;
+  return rest;
+}
+
+// ── Read back after write ────────────────────────────────────────────
+
+/**
+ * Propstack's V1 write endpoints mostly answer `{ ok: true, id }` instead of
+ * the saved record. Returns the full record: the response itself when it
+ * already carries `marker`, otherwise a fresh GET by ID. If that read fails,
+ * `record` is null and the caller reports the ID only.
+ */
+export async function readBack<T>(
+  response: unknown,
+  marker: string,
+  fetchById: (id: number) => Promise<T>,
+  knownId?: number,
+): Promise<{ record: T | null; id: number | undefined }> {
+  const res = (response ?? {}) as Record<string, unknown>;
+  const id = typeof res["id"] === "number" ? (res["id"] as number) : knownId;
+  if (marker in res) return { record: response as T, id };
+  if (id === undefined) return { record: null, id };
+  try {
+    return { record: await fetchById(id), id };
+  } catch {
+    return { record: null, id };
+  }
+}

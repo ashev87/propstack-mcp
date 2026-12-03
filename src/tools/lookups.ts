@@ -215,7 +215,7 @@ Examples: "Penthouse-Käufer", "VIP", "Kapitalanleger", "Erstbezug".`,
         );
 
         return textResult(
-          `Tag created: **${fmt(tag.name)}** (ID: ${tag.id})` +
+          `Tag created: **${fmt(tag.name ?? args.name)}** (ID: ${tag.id})` +
           (tag.super_group_id ? ` — parent group: ${tag.super_group_id}` : ""),
         );
       } catch (err) {

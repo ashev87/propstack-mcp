@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PropstackClient } from "../propstack-client.js";
 import type { PropstackTask } from "../types/propstack.js";
-import { textResult, errorResult, fmt, stripUndefined } from "./helpers.js";
+import { textResult, errorResult, fmt, stripUndefined, readBack } from "./helpers.js";
 
 // ── Response formatting ──────────────────────────────────────────────
 
@@ -162,12 +162,17 @@ The body field accepts HTML content.`,
     },
     async (args) => {
       try {
-        const task = await client.post<PropstackTask>(
+        const res = await client.post<PropstackTask>(
           "/tasks",
           { body: { task: stripUndefined(args) } },
         );
+        const { record, id } = await readBack<PropstackTask>(
+          res, "title", (tid) => client.get<PropstackTask>(`/tasks/${tid}`, { params: { include: "clients,units,projects,viewings" } }),
+        );
 
-        return textResult(`Task created successfully.\n\n${formatTask(task)}`);
+        return textResult(record
+          ? `Task created successfully.\n\n${formatTask(record)}`
+          : `Task created successfully (ID: ${id ?? "unknown"}).`);
       } catch (err) {
         return errorResult("Task", err);
       }
@@ -248,12 +253,17 @@ Only provide the fields you want to change.`,
     async (args) => {
       try {
         const { id, ...fields } = args;
-        const task = await client.put<PropstackTask>(
+        const res = await client.put<PropstackTask>(
           `/tasks/${id}`,
           { body: { task: stripUndefined(fields) } },
         );
+        const { record } = await readBack<PropstackTask>(
+          res, "title", (tid) => client.get<PropstackTask>(`/tasks/${tid}`, { params: { include: "clients,units,projects,viewings" } }), id,
+        );
 
-        return textResult(`Task updated successfully.\n\n${formatTask(task)}`);
+        return textResult(record
+          ? `Task updated successfully.\n\n${formatTask(record)}`
+          : `Task updated successfully (ID: ${id}).`);
       } catch (err) {
         return errorResult("Task", err);
       }

@@ -11,7 +11,7 @@ import type {
   PropstackTask,
   PropstackPaginatedResponse,
 } from "../types/propstack.js";
-import { textResult, errorResult, fmt, fmtPrice, fmtArea, formatError, stripUndefined, unwrapNumber, unwrapPropstackValue, validateFields, renderFieldValue, CONTACT_FIELDS } from "./helpers.js";
+import { textResult, errorResult, fmt, fmtPrice, fmtArea, formatError, stripUndefined, unwrapNumber, unwrapPropstackValue, validateFields, renderFieldValue, CONTACT_FIELDS, isGermanMobile } from "./helpers.js";
 import { enrichDealsWithStageNames, fetchPipelines } from "./deals.js";
 
 function daysBetween(from: string, to: Date): number {
@@ -786,7 +786,7 @@ Returns what was done: created vs updated, IDs of all created records.`,
           first_name: args.first_name,
           last_name: args.last_name,
         };
-        if (args.phone) contactData["phone"] = args.phone;
+        if (args.phone) contactData[isGermanMobile(args.phone) ? "home_cell" : "home_phone"] = args.phone;
         if (args.email) contactData["email"] = args.email;
         if (args.source_id) contactData["client_source_id"] = args.source_id;
         if (args.broker_id) contactData["broker_id"] = args.broker_id;
