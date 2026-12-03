@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PropstackClient } from "../propstack-client.js";
-import type { PropstackTask } from "../types/propstack.js";
+import type { PropstackTask, PropstackProperty, PropstackPaginatedResponse } from "../types/propstack.js";
 import { textResult, errorResult, fmt, stripUndefined, readBack } from "./helpers.js";
 
 // ── Response formatting ──────────────────────────────────────────────
@@ -11,6 +11,45 @@ function taskMode(t: PropstackTask): string {
   if (t.is_event) return "Appointment (Termin)";
   if (t.is_reminder) return "To-do (Aufgabe)";
   return "Note (Notiz)";
+}
+
+/**
+ * A readable name for a property linked to a task. The task endpoint's
+ * `include=units` returns properties without a title, so fall back to the
+ * address and the unit ID before "Untitled".
+ */
+export function unitLabel(u: Partial<PropstackProperty>): string {
+  if (u.title) return u.title;
+  const rec = u as Record<string, unknown>;
+  if (typeof rec["name"] === "string" && rec["name"]) return rec["name"] as string;
+  const street = [u.street, u.house_number].filter(Boolean).join(" ");
+  const place = [u.zip_code, u.city].filter(Boolean).join(" ");
+  const address = [street, place].filter(Boolean).join(", ");
+  if (address) return address;
+  if (u.unit_id) return String(u.unit_id);
+  return "Untitled";
+}
+
+/**
+ * Fill in titles of linked properties that came back without one, with a
+ * single property search by ID. Best effort: on failure the task is returned
+ * as it was.
+ */
+export async function withUnitTitles(client: PropstackClient, task: PropstackTask): Promise<PropstackTask> {
+  const missing = (task.units ?? []).filter((u) => !u.title).map((u) => u.id);
+  if (missing.length === 0) return task;
+  try {
+    const res = await client.get<PropstackPaginatedResponse<PropstackProperty>>("/units", {
+      params: { property_ids: missing, per_page: missing.length },
+    });
+    const byId = new Map((res.data ?? []).map((p) => [p.id, p]));
+    return {
+      ...task,
+      units: (task.units ?? []).map((u) => (u.title ? u : { ...u, ...(byId.get(u.id) ?? {}) })),
+    };
+  } catch {
+    return task;
+  }
 }
 
 function formatTask(t: PropstackTask): string {
@@ -59,7 +98,7 @@ function formatTask(t: PropstackTask): string {
     lines.push(`Contacts: ${names.join(", ")}`);
   }
   if (t.units?.length) {
-    const titles = t.units.map((u) => `${fmt(u.title, "Untitled")} (${u.id})`);
+    const titles = t.units.map((u) => `${unitLabel(u)} (${u.id})`);
     lines.push(`Properties: ${titles.join(", ")}`);
   }
   if (t.projects?.length) {
@@ -167,7 +206,7 @@ The body field accepts HTML content.`,
           { body: { task: stripUndefined(args) } },
         );
         const { record, id } = await readBack<PropstackTask>(
-          res, "title", (tid) => client.get<PropstackTask>(`/tasks/${tid}`, { params: { include: "clients,units,projects,viewings" } }),
+          res, "title", async (tid) => withUnitTitles(client, await client.get<PropstackTask>(`/tasks/${tid}`, { params: { include: "clients,units,projects,viewings" } })),
         );
 
         return textResult(record
@@ -258,7 +297,7 @@ Only provide the fields you want to change.`,
           { body: { task: stripUndefined(fields) } },
         );
         const { record } = await readBack<PropstackTask>(
-          res, "title", (tid) => client.get<PropstackTask>(`/tasks/${tid}`, { params: { include: "clients,units,projects,viewings" } }), id,
+          res, "title", async (tid) => withUnitTitles(client, await client.get<PropstackTask>(`/tasks/${tid}`, { params: { include: "clients,units,projects,viewings" } })), id,
         );
 
         return textResult(record
@@ -301,7 +340,7 @@ Use this tool to:
           { params },
         );
 
-        return textResult(formatTask(task));
+        return textResult(formatTask(await withUnitTitles(client, task)));
       } catch (err) {
         return errorResult("Task", err);
       }

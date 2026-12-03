@@ -5,6 +5,12 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Fixed
+- `get_task`, `create_task` and `update_task` showed linked properties as
+  "Untitled": Propstack's `include=units` returns them without a title. The
+  titles are now looked up in one property search (address or unit ID as
+  fallback).
+
 ## [1.3.1] — 2026-12-03
 
 ### Fixed
