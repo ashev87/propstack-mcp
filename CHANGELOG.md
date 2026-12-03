@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.3.2] — 2026-12-03
+
 ### Fixed
 - `get_task`, `create_task` and `update_task` showed linked properties as
   "Untitled": Propstack's `include=units` returns them without a title. The
