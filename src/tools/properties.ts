@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PropstackClient } from "../propstack-client.js";
 import type { PropstackProperty, PropstackPropertyStatus, PropstackPaginatedResponse } from "../types/propstack.js";
-import { textResult, errorResult, fmt, fmtPrice, fmtArea, stripUndefined, unwrapPropstackValue, validateFields, renderProjectedRecord, applyCustomFilters, PROPERTY_FIELDS } from "./helpers.js";
+import { textResult, errorResult, fmt, fmtPrice, fmtArea, stripUndefined, unwrapPropstackValue, validateFields, renderProjectedRecord, applyCustomFilters, PROPERTY_FIELDS, readBack } from "./helpers.js";
 
 // ── Response formatting ──────────────────────────────────────────────
 
@@ -536,12 +536,17 @@ rs_category provides sub-types (e.g. PENTHOUSE, VILLA, MAISONETTE for APARTMENT/
     },
     async (args) => {
       try {
-        const property = await client.post<PropstackProperty>(
+        const res = await client.post<PropstackProperty>(
           "/units",
           { body: { property: stripUndefined(args) } },
         );
+        const { record, id } = await readBack<PropstackProperty>(
+          res, "title", (pid) => client.get<PropstackProperty>(`/units/${pid}`, { params: { new: 1 } }),
+        );
 
-        return textResult(`Property created successfully.\n\n${formatProperty(property)}`);
+        return textResult(record
+          ? `Property created successfully.\n\n${formatProperty(record)}`
+          : `Property created successfully (ID: ${id ?? "unknown"}).`);
       } catch (err) {
         return errorResult("Property", err);
       }
@@ -604,12 +609,17 @@ Use get_property_statuses to look up valid status IDs.`,
     async (args) => {
       try {
         const { id, ...fields } = args;
-        const property = await client.put<PropstackProperty>(
+        const res = await client.put<PropstackProperty>(
           `/units/${id}`,
           { body: { property: stripUndefined(fields) } },
         );
+        const { record } = await readBack<PropstackProperty>(
+          res, "title", (pid) => client.get<PropstackProperty>(`/units/${pid}`, { params: { new: 1 } }), id,
+        );
 
-        return textResult(`Property updated successfully.\n\n${formatProperty(property)}`);
+        return textResult(record
+          ? `Property updated successfully.\n\n${formatProperty(record)}`
+          : `Property updated successfully (ID: ${id}).`);
       } catch (err) {
         return errorResult("Property", err);
       }

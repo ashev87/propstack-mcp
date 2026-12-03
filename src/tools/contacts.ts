@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PropstackClient } from "../propstack-client.js";
 import type { PropstackContact, PropstackContactSource, PropstackPaginatedResponse } from "../types/propstack.js";
-import { textResult, errorResult, fmt, stripUndefined, validateFields, renderProjectedRecord, applyCustomFilters, CONTACT_FIELDS } from "./helpers.js";
+import { textResult, errorResult, fmt, stripUndefined, validateFields, renderProjectedRecord, applyCustomFilters, CONTACT_FIELDS, mapPhoneShortcut, readBack } from "./helpers.js";
 
 /**
  * Generate search variants for a phone number. Propstack normalizes spaces/dashes
@@ -255,7 +255,11 @@ Use get_contact_sources first to find valid source IDs.`,
       email: z.string().optional()
         .describe("Email address (also used for dedup/upsert matching)"),
       phone: z.string().optional()
-        .describe("Phone number"),
+        .describe("Phone number shortcut: saved as home_cell if it is a German mobile number (015x/016x/017x), otherwise as home_phone. Use the four specific fields to choose yourself."),
+      home_phone: z.string().optional().describe("Landline (Festnetz)"),
+      home_cell: z.string().optional().describe("Mobile (Handy)"),
+      office_phone: z.string().optional().describe("Business phone (geschäftlich)"),
+      office_cell: z.string().optional().describe("Business mobile (geschäftliches Handy)"),
       salutation: z.enum(["mr", "ms"]).optional()
         .describe("Salutation: mr (Herr) or ms (Frau)"),
       academic_title: z.string().optional()
@@ -297,12 +301,17 @@ Use get_contact_sources first to find valid source IDs.`,
     },
     async (args) => {
       try {
-        const contact = await client.post<PropstackContact>(
+        const res = await client.post<PropstackContact>(
           "/contacts",
-          { body: { client: stripUndefined(args) } },
+          { body: { client: stripUndefined(mapPhoneShortcut(args)) } },
+        );
+        const { record, id } = await readBack<PropstackContact>(
+          res, "last_name", (cid) => client.get<PropstackContact>(`/contacts/${cid}`),
         );
 
-        return textResult(`Contact created successfully.\n\n${formatContact(contact)}`);
+        return textResult(record
+          ? `Contact created successfully.\n\n${formatContact(record)}`
+          : `Contact created successfully (ID: ${id ?? "unknown"}).`);
       } catch (err) {
         return errorResult("Contact", err);
       }
@@ -334,7 +343,12 @@ Only provide the fields you want to change.`,
       first_name: z.string().optional().describe("First name"),
       last_name: z.string().optional().describe("Last name"),
       email: z.string().optional().describe("Email address"),
-      phone: z.string().optional().describe("Phone number"),
+      phone: z.string().optional()
+        .describe("Phone number shortcut: saved as home_cell if it is a German mobile number (015x/016x/017x), otherwise as home_phone. Use the four specific fields to choose yourself."),
+      home_phone: z.string().optional().describe("Landline (Festnetz)"),
+      home_cell: z.string().optional().describe("Mobile (Handy)"),
+      office_phone: z.string().optional().describe("Business phone (geschäftlich)"),
+      office_cell: z.string().optional().describe("Business mobile (geschäftliches Handy)"),
       salutation: z.enum(["mr", "ms"]).optional().describe("Salutation: mr (Herr) or ms (Frau)"),
       academic_title: z.string().optional().describe("Academic title (e.g. 'Dr.', 'Prof.')"),
       company: z.string().optional().describe("Company name"),
@@ -371,12 +385,17 @@ Only provide the fields you want to change.`,
     async (args) => {
       try {
         const { id, ...fields } = args;
-        const contact = await client.put<PropstackContact>(
+        const res = await client.put<PropstackContact>(
           `/contacts/${id}`,
-          { body: { client: stripUndefined(fields) } },
+          { body: { client: stripUndefined(mapPhoneShortcut(fields)) } },
+        );
+        const { record } = await readBack<PropstackContact>(
+          res, "last_name", (cid) => client.get<PropstackContact>(`/contacts/${cid}`), id,
         );
 
-        return textResult(`Contact updated successfully.\n\n${formatContact(contact)}`);
+        return textResult(record
+          ? `Contact updated successfully.\n\n${formatContact(record)}`
+          : `Contact updated successfully (ID: ${id}).`);
       } catch (err) {
         return errorResult("Contact", err);
       }

@@ -5,6 +5,19 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Fixed
+- **Phone numbers were lost** on `create_contact`, `update_contact` and
+  `smart_lead_intake`: the tools sent `phone`, which Propstack ignores on
+  write without an error. The tools now accept `home_phone`, `home_cell`,
+  `office_phone` and `office_cell`; `phone` stays as a shortcut and is saved
+  as `home_cell` for German mobile numbers (015x/016x/017x), otherwise as
+  `home_phone`.
+- **Empty replies after a write** ("Unnamed", "Untitled", "none"): Propstack's
+  V1 write endpoints return only `{ ok, id }`. `create_contact`,
+  `update_contact`, `create_property`, `update_property`, `create_task` and
+  `update_task` now read the record back and show what was saved; if that
+  read fails they report the ID. `create_tag` shows the name it was given.
+
 ## [1.3.0] — 2026-11-30
 
 ### Added
