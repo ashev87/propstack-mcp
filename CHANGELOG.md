@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.3.3] — 2026-12-03
+
 ### Fixed
 - `list_teams` called the undocumented `/teams` endpoint, which Propstack
   refuses for API keys that only have "Teams: Lesen". It now reads the
