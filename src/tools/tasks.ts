@@ -39,10 +39,13 @@ export async function withUnitTitles(client: PropstackClient, task: PropstackTas
   const missing = (task.units ?? []).filter((u) => !u.title).map((u) => u.id);
   if (missing.length === 0) return task;
   try {
-    const res = await client.get<PropstackPaginatedResponse<PropstackProperty>>("/units", {
-      params: { property_ids: missing, per_page: missing.length },
+    // with_meta=1 makes Propstack wrap the list as { data, meta }; without it
+    // /units returns a plain array. Accept both shapes.
+    const res = await client.get<PropstackPaginatedResponse<PropstackProperty> | PropstackProperty[]>("/units", {
+      params: { property_ids: missing, per_page: missing.length, with_meta: 1 },
     });
-    const byId = new Map((res.data ?? []).map((p) => [p.id, p]));
+    const list = Array.isArray(res) ? res : (res?.data ?? []);
+    const byId = new Map(list.map((p) => [p.id, p]));
     return {
       ...task,
       units: (task.units ?? []).map((u) => (u.title ? u : { ...u, ...(byId.get(u.id) ?? {}) })),

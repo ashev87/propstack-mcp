@@ -59,6 +59,29 @@ function formatContact(c: PropstackContact): string {
     `GDPR: ${GDPR_LABELS[c.gdpr_status ?? 0] ?? "unknown"}`,
     fmt(c.warning_notice, "") ? `Warning: ${fmt(c.warning_notice)}` : null,
   ];
+
+  // Related data, only present when requested with get_contact's `include`.
+  if (c.children?.length) {
+    const kids = c.children.map((k) => {
+      const n = fmt(k.name) !== "none" ? fmt(k.name) : [fmt(k.first_name, ""), fmt(k.last_name, "")].filter(Boolean).join(" ");
+      return `${n || "Unnamed"} (ID: ${k.id})`;
+    });
+    lines.push(`Sub-contacts: ${kids.join(", ")}`);
+  }
+  if (c.owned_properties?.length) {
+    lines.push(`Owned properties: ${c.owned_properties.map((p) => `${fmt(p.title, "Untitled")} (ID: ${p.id})`).join(", ")}`);
+  }
+  if (c.relationships?.length) {
+    const rels = c.relationships.map((r) => {
+      const label = fmt(r.name, "") || fmt(r.internal_name, "") || "Relationship";
+      const target = r.property_id ? `property ${r.property_id}` : (r.client_id ? `contact ${r.client_id}` : "");
+      return target ? `${label} → ${target}` : label;
+    });
+    lines.push(`Relationships: ${rels.join(", ")}`);
+  }
+  if (c.documents?.length) {
+    lines.push(`Documents: ${c.documents.length} file(s)`);
+  }
   return lines.filter(Boolean).join("\n");
 }
 

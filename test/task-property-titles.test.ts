@@ -20,7 +20,13 @@ describe("withUnitTitles", () => {
     const get = vi.fn().mockResolvedValue({ data: [{ id: 5, title: "Wohnung Lindenstraße 4" }] });
     const out = await withUnitTitles({ get } as unknown as PropstackClient, task);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenCalledWith("/units", { params: { property_ids: [5], per_page: 1 } });
+    expect(get).toHaveBeenCalledWith("/units", { params: { property_ids: [5], per_page: 1, with_meta: 1 } });
+    expect(out.units?.map((u) => u.title)).toEqual(["Wohnung Lindenstraße 4", "Haus"]);
+  });
+
+  it("also reads a plain array reply (Propstack without with_meta)", async () => {
+    const get = vi.fn().mockResolvedValue([{ id: 5, title: "Wohnung Lindenstraße 4" }]);
+    const out = await withUnitTitles({ get } as unknown as PropstackClient, task);
     expect(out.units?.map((u) => u.title)).toEqual(["Wohnung Lindenstraße 4", "Haus"]);
   });
 

@@ -125,20 +125,33 @@ Use list_activity_types to see all valid types for this account.`,
     },
     async (args) => {
       try {
+        // Propstack filters the feed by `item_type`; a `type` parameter is
+        // ignored and returned every kind of activity.
+        const { type, ...rest } = args;
+        const params: Record<string, string | number | boolean | undefined> = { ...rest };
+        if (type) params["item_type"] = type;
+
         const res = await client.get<PropstackPaginatedResponse<PropstackActivity>>(
           "/activities",
-          { params: args as Record<string, string | number | boolean | undefined> },
+          { params },
         );
 
-        if (!res.data || res.data.length === 0) {
+        // Safety net: drop entries that clearly have another type.
+        const data = (res.data ?? []).filter((a) => {
+          if (!type) return true;
+          const t = getActivityType(a);
+          return t === "—" || t === type;
+        });
+
+        if (data.length === 0) {
           return textResult("No activities found matching your criteria.");
         }
 
-        const header = res.meta?.total_count !== undefined
-          ? `Found ${res.meta.total_count} activities (showing ${res.data.length}):\n\n`
-          : `Found ${res.data.length} activities:\n\n`;
+        const header = res.meta?.total_count !== undefined && data.length === res.data.length
+          ? `Found ${res.meta.total_count} activities (showing ${data.length}):\n\n`
+          : `Found ${data.length} activities:\n\n`;
 
-        const formatted = res.data.map(formatActivity).join("\n\n---\n\n");
+        const formatted = data.map(formatActivity).join("\n\n---\n\n");
         return textResult(header + formatted);
       } catch (err) {
         return errorResult("Activity", err);

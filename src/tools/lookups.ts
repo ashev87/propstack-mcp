@@ -321,7 +321,9 @@ filtering and to understand the organizational structure.`,
     {},
     async () => {
       try {
-        const teams = await client.get<PropstackTeam[]>("/teams");
+        // Propstack lists teams at /v1/departments (docs: "Teams"). The
+        // undocumented /teams is refused for keys with only "Teams: Lesen".
+        const teams = await client.get<PropstackTeam[]>("/departments");
 
         if (!teams || teams.length === 0) {
           return textResult("No teams configured.");

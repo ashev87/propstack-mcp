@@ -5,6 +5,21 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Fixed
+- `list_teams` called the undocumented `/teams` endpoint, which Propstack
+  refuses for API keys that only have "Teams: Lesen". It now reads the
+  documented `/departments` endpoint.
+- `get_contact` asked Propstack for owned properties, relationships,
+  sub-contacts and documents (`include`) but did not show them. They are now
+  listed in the reply.
+- `search_activities` sent its `type` filter as `type`, which Propstack
+  ignores, so every kind of activity came back. It now sends `item_type` and
+  drops entries of another type.
+- Task replies showed the property address instead of its title: the title
+  lookup from 1.3.2 expected a `{ data }` reply, but `/units` without
+  `with_meta` returns a plain list. It now sends `with_meta=1` and accepts
+  both shapes.
+
 ## [1.3.2] — 2026-12-03
 
 ### Fixed
