@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { PropstackClient } from "../propstack-client.js";
+import { PropstackError, PropstackUncertainError, type PropstackClient } from "../propstack-client.js";
 import type { PropstackEmail, PropstackPaginatedResponse } from "../types/propstack.js";
 import {
   textResult, errorResult, fmt, stripUndefined,
@@ -116,6 +116,45 @@ function formatEmail(e: PropstackEmail): string {
   return lines.filter(Boolean).join("\n");
 }
 
+// ── Drafts ───────────────────────────────────────────────────────────
+//
+// Drafts have their own endpoint, POST /v1/messages/drafts (Propstack docs
+// page "message-drafts", not linked from the email reference). Confirmed by
+// Propstack engineering, Dec 2026:
+// - POST /v1/messages always sends, even with is_draft: true.
+// - Only broker_id is required; without it Propstack answers 404.
+// - client_ids only link contacts; recipients must be in `to`.
+// - body is stored as HTML; no signature is added.
+// - snippet_id overwrites subject and body; an unknown snippet_id returns
+//   200 with id: null and creates nothing. This tool does not offer it.
+// - Drafts cannot be read or edited through the API afterwards.
+// - The right "E-Mails: Entwurf erstellen" is enough and cannot send.
+
+/** POST /v1/messages/drafts response. */
+interface DraftResponse {
+  ok?: boolean;
+  id?: number | null;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Plain text -> simple HTML: blank lines start paragraphs, single newlines become <br>. */
+export function textToHtml(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .split(/\n{2,}/)
+    .map((para) => `<p>${escapeHtml(para.trim()).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
 // ── Tool registration ────────────────────────────────────────────────
 
 export function registerEmailTools(server: McpServer, client: PropstackClient): void {
@@ -143,7 +182,9 @@ Important:
   merge fields that Propstack fills automatically (contact name,
   property details, etc.)
 - to[] are the recipient email addresses
-- cc[] are optional CC recipients`,
+- cc[] are optional CC recipients
+- This sends immediately. To let a person review the email first, use
+  create_email_draft instead (there is no draft flag on this tool).`,
     {
       broker_id: z.number()
         .describe("Sender broker ID (must have connected email account)"),
@@ -164,12 +205,119 @@ Important:
       try {
         const email = await client.post<PropstackEmail>(
           "/messages",
-          { body: { message: stripUndefined(args) } },
+          { body: { message: stripUndefined(args) }, retryOnNetworkError: false },
         );
 
         return textResult(`Email sent successfully.\n\n${formatEmail(email)}`);
       } catch (err) {
+        if (err instanceof PropstackUncertainError) {
+          return toolError(
+            "Propstack did not answer in time, so it is unknown whether the email " +
+            "was sent. Check the broker's sent emails in Propstack before trying " +
+            "again, to avoid sending it twice.",
+          );
+        }
         return errorResult("Email", err);
+      }
+    },
+  );
+
+  // ── create_email_draft ──────────────────────────────────────────
+
+  server.tool(
+    "create_email_draft",
+    `Create an email DRAFT in a broker's Propstack mailbox. Nothing is sent.
+
+The draft appears in the Drafts folder of the user given in broker_id and is
+only sent when that user opens it in Propstack and clicks Send. Use this
+instead of send_email whenever a person should review the email first.
+
+Important:
+- broker_id is required: the Propstack user whose Drafts folder gets the
+  draft (see list_users).
+- Recipients go in "to". client_ids only link the draft to contacts in the
+  CRM; their email addresses are NOT added as recipients.
+- body is plain text. Blank lines start a new paragraph. It is stored as
+  HTML; Propstack adds no signature to drafts, so the broker adds it when
+  sending.
+- A draft cannot be read, changed or deleted through the API afterwards. The
+  broker edits or deletes it in Propstack. Do not call this tool twice for
+  the same email: check the Drafts folder instead.
+- API key right needed: "E-Mails: Entwurf erstellen". That right alone
+  cannot send emails.`,
+    {
+      broker_id: z.number().int().positive()
+        .describe("Propstack user ID whose Drafts folder receives the draft"),
+      to: z.array(z.string().email()).optional()
+        .describe("Recipient email addresses (contacts in client_ids are not added automatically)"),
+      cc: z.array(z.string().email()).optional()
+        .describe("CC email addresses"),
+      bcc: z.array(z.string().email()).optional()
+        .describe("BCC email addresses"),
+      subject: z.string().max(998).optional()
+        .describe("Subject line"),
+      body: z.string().max(100_000).optional()
+        .describe("Email text as plain text; blank line = new paragraph"),
+      client_ids: z.array(z.number()).optional()
+        .describe("Contact IDs to link the draft to (does not add recipients)"),
+      property_ids: z.array(z.number()).optional()
+        .describe("Property IDs to link the draft to"),
+      project_ids: z.array(z.number()).optional()
+        .describe("Project IDs to link the draft to"),
+    },
+    async (args) => {
+      const { body, ...rest } = args;
+      const message = stripUndefined({
+        ...rest,
+        body: body !== undefined && body.trim() !== "" ? textToHtml(body) : undefined,
+      });
+
+      try {
+        const res = await client.post<DraftResponse>(
+          "/messages/drafts",
+          { body: { message }, retryOnNetworkError: false },
+        );
+
+        if (!res || res.ok !== true || res.id === null || res.id === undefined) {
+          return toolError(
+            "Propstack did not create a draft (the reply contained no draft ID). " +
+            "Nothing was sent.",
+          );
+        }
+
+        const lines: (string | null)[] = [
+          `Draft created (ID: ${res.id}). It was NOT sent.`,
+          `It is in the Drafts folder of broker ${args.broker_id} in Propstack; the broker reviews, adds a signature and sends it there.`,
+          `To: ${args.to?.length ? args.to.join(", ") : "none – add recipients in Propstack before sending"}`,
+          args.cc?.length ? `CC: ${args.cc.join(", ")}` : null,
+          args.bcc?.length ? `BCC: ${args.bcc.join(", ")}` : null,
+          `Subject: ${fmt(args.subject, "none")}`,
+          idList(args.client_ids) ? `Linked contact IDs: ${idList(args.client_ids)}` : null,
+          idList(args.property_ids) ? `Linked property IDs: ${idList(args.property_ids)}` : null,
+          idList(args.project_ids) ? `Linked project IDs: ${idList(args.project_ids)}` : null,
+        ];
+        return textResult(lines.filter(Boolean).join("\n"));
+      } catch (err) {
+        if (err instanceof PropstackUncertainError) {
+          return toolError(
+            "Propstack did not answer in time, so it is unknown whether the draft " +
+            `was created. Check broker ${args.broker_id}'s Drafts folder in Propstack ` +
+            "before trying again, to avoid a duplicate. Nothing was sent.",
+          );
+        }
+        if (err instanceof PropstackError && err.status === 404) {
+          return toolError(
+            `Propstack answered 404. For drafts this usually means broker_id ${args.broker_id} ` +
+            "is not a user in this Propstack account (check list_users).",
+          );
+        }
+        if (err instanceof PropstackError && err.status === 401) {
+          return toolError(
+            "Propstack refused the draft (401). The API key needs the right " +
+            "\"E-Mails: Entwurf erstellen\", or the key is invalid.",
+          );
+        }
+        return errorResult("Email draft", err);
       }
     },
   );

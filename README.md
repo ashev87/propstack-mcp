@@ -214,7 +214,8 @@ Get your Propstack API key:
 
 | Tool | Description |
 |---|---|
-| `send_email` | Send email using a Propstack template (snippet) |
+| `send_email` | Send email using a Propstack template (snippet) — sends immediately |
+| `create_email_draft` | Create a draft in a broker's Drafts folder (not sent); right "E-Mails: Entwurf erstellen" |
 | `update_email` | Mark read/archived, categorize, link to CRM records |
 | `list_inbound_emails` | List received emails by contact, property, project or broker (subject, date and linked IDs only) |
 | `get_email` | Read one email by activity ID; optional `fields` whitelist, body as plain text |

@@ -5,6 +5,22 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+- `create_email_draft`: creates an email draft through `POST /v1/messages/drafts`
+  in the Drafts folder of the given broker. Nothing is sent; the broker reviews
+  and sends it in Propstack. Needs only the right "E-Mails: Entwurf erstellen",
+  which cannot send. Plain-text body is converted to HTML; `snippet_id` is not
+  offered (an unknown snippet returns `id: null` and creates nothing). A reply
+  without a draft ID is reported as a failure.
+
+### Fixed
+- `send_email` and `create_email_draft` no longer retry after a network error
+  or timeout. Before, a timed-out send could be repeated and the email sent
+  twice. The tool now says the outcome is unknown and to check Propstack.
+  Other requests keep the retry.
+- `send_email` now says it sends immediately and points to `create_email_draft`.
+  Note: `POST /v1/messages` always sends, even with `is_draft: true`.
+
 ## [1.3.3] — 2026-12-03
 
 ### Fixed
