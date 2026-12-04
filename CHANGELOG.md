@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-04
+
 ### Added
 - `create_email_draft`: creates an email draft through `POST /v1/messages/drafts`
   in the Drafts folder of the given broker. Nothing is sent; the broker reviews
