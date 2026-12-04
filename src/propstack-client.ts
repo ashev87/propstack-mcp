@@ -12,6 +12,24 @@ const REQUEST_TIMEOUT_MS = 30_000;
 export interface PropstackRequestOptions {
   params?: Record<string, string | number | boolean | string[] | number[] | undefined>;
   body?: unknown;
+  /**
+   * Retry after a network error or timeout (default: true). Set false for
+   * requests that must not run twice, e.g. creating an email draft or sending
+   * an email: if the first attempt timed out, Propstack may already have
+   * processed it. 429 is still retried, because Propstack did not process it.
+   */
+  retryOnNetworkError?: boolean;
+}
+
+/**
+ * Thrown when a request that must not be repeated failed without a response
+ * (network error or timeout). Propstack may or may not have processed it.
+ */
+export class PropstackUncertainError extends Error {
+  constructor(public readonly path: string, cause: Error) {
+    super(`No response from Propstack for ${path}: ${cause.message}`);
+    this.name = "PropstackUncertainError";
+  }
 }
 
 export class PropstackError extends Error {
@@ -114,6 +132,9 @@ export class PropstackClient {
         res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
+        if (opts?.retryOnNetworkError === false) {
+          throw new PropstackUncertainError(path, lastError);
+        }
         continue;
       }
 
