@@ -347,12 +347,15 @@ filtering and to understand the organizational structure.`,
     "list_activity_types",
     `List all activity/task types in Propstack.
 
-These are templates for creating notes, todos (reminders), events, and messages.
+Activity types are categories for activities (Propstack: "Aktivitätstypen").
 Each has an id, name, and category. Use these IDs when creating tasks:
 - category "for_notes" → note_type_id in create_task
 - category "for_reminders" → todo_type_id (when is_reminder: true)
 - category "for_events" → event_type_id (when is_event: true)
-- category "message" → snippet_id for email templates
+- category "message" → email categories. These are NOT email templates:
+  their IDs are not valid as snippet_id in send_email (Propstack answers
+  "fehlerhafter Textbaustein"). Email templates are Textbausteine, managed
+  in Propstack under Verwaltung; the public API has no endpoint to list them.
 
 Categories map to search_activities filter: for_notes→note, for_reminders→reminder,
 for_events→event, message→message.`,

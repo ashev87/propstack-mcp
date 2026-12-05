@@ -162,11 +162,11 @@ export function registerEmailTools(server: McpServer, client: PropstackClient): 
 
   server.tool(
     "send_email",
-    `Send an email using a Propstack email template (snippet).
+    `Send an email using a Propstack Textbaustein (email template).
 
 Propstack sends emails through connected broker email accounts. The
 broker_id determines which account sends the email. The snippet_id
-selects the email template to use.
+selects the Textbaustein to use.
 
 Use this tool to:
 - Send an exposé to an interested contact
@@ -177,10 +177,13 @@ Link the email to contacts, properties, and projects so it appears
 in the correct CRM activity feeds.
 
 Important:
-- broker_id must be a broker with a connected email account
-- snippet_id is the email template ID — the template may contain
-  merge fields that Propstack fills automatically (contact name,
-  property details, etc.)
+- broker_id must be a broker with a connected email account (otherwise
+  Propstack refuses: "kein angeschlossenes Postfach")
+- snippet_id is the ID of a Textbaustein (Propstack: Verwaltung >
+  Textbausteine). The public API cannot list them, so ask the user for
+  the ID. Activity type IDs from list_activity_types are NOT Textbausteine.
+  The Textbaustein may contain merge fields that Propstack fills
+  automatically (contact name, property details, etc.)
 - to[] are the recipient email addresses
 - cc[] are optional CC recipients
 - This sends immediately. To let a person review the email first, use
@@ -188,11 +191,11 @@ Important:
     {
       broker_id: z.number()
         .describe("Sender broker ID (must have connected email account)"),
-      to: z.array(z.string())
+      to: z.array(z.string().email()).min(1)
         .describe("Recipient email addresses"),
       snippet_id: z.number()
-        .describe("Email template (snippet) ID"),
-      cc: z.array(z.string()).optional()
+        .describe("Textbaustein ID (Propstack: Verwaltung > Textbausteine); not an activity type ID"),
+      cc: z.array(z.string().email()).optional()
         .describe("CC recipient email addresses"),
       client_ids: z.array(z.number()).optional()
         .describe("Contact IDs to link this email to"),
@@ -216,6 +219,24 @@ Important:
             "was sent. Check the broker's sent emails in Propstack before trying " +
             "again, to avoid sending it twice.",
           );
+        }
+        if (err instanceof PropstackError && err.status === 400) {
+          const hints: string[] = [];
+          if (/Textbaustein/i.test(err.detail)) {
+            hints.push(
+              `snippet_id ${args.snippet_id} is not a valid Textbaustein. Use the ID of a ` +
+              "Textbaustein from Propstack (Verwaltung > Textbausteine), not an activity type ID.",
+            );
+          }
+          if (/Postfach/i.test(err.detail)) {
+            hints.push(
+              `Broker ${args.broker_id} has no connected mailbox in Propstack, so it cannot send. ` +
+              "Connect one in Propstack, or use create_email_draft (needs no mailbox).",
+            );
+          }
+          if (hints.length) {
+            return toolError(`Nothing was sent. Propstack refused the email:\n- ${hints.join("\n- ")}\n\nPropstack's reply: ${err.detail}`);
+          }
         }
         return errorResult("Email", err);
       }
