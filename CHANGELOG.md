@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-05
+
 ### Added
 - `list_email_templates` and `get_email_template`: list and read Propstack
   Textbausteine (email templates) through the documented V2 endpoints
