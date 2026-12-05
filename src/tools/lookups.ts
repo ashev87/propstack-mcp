@@ -354,8 +354,8 @@ Each has an id, name, and category. Use these IDs when creating tasks:
 - category "for_events" → event_type_id (when is_event: true)
 - category "message" → email categories. These are NOT email templates:
   their IDs are not valid as snippet_id in send_email (Propstack answers
-  "fehlerhafter Textbaustein"). Email templates are Textbausteine, managed
-  in Propstack under Verwaltung; the public API has no endpoint to list them.
+  "fehlerhafter Textbaustein"). Email templates are Textbausteine: use
+  list_email_templates.
 
 Categories map to search_activities filter: for_notes→note, for_reminders→reminder,
 for_events→event, message→message.`,

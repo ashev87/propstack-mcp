@@ -10,6 +10,7 @@ import { registerSearchProfileTools } from "./tools/search-profiles.js";
 import { registerProjectTools } from "./tools/projects.js";
 import { registerActivityTools } from "./tools/activities.js";
 import { registerEmailTools } from "./tools/emails.js";
+import { registerEmailTemplateTools } from "./tools/email-templates.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { registerRelationshipTools } from "./tools/relationships.js";
 import { registerLookupTools } from "./tools/lookups.js";
@@ -47,6 +48,7 @@ export function createServer({ apiKey, policy = OPEN_POLICY }: ServerOptions): {
   registerProjectTools(server, client);
   registerActivityTools(server, client);
   registerEmailTools(server, client);
+  registerEmailTemplateTools(server, v2Client);
   registerDocumentTools(server, client);
   registerImageTools(server, client, v2Client);
   registerRelationshipTools(server, client);

@@ -5,6 +5,21 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+- `list_email_templates` and `get_email_template`: list and read Propstack
+  Textbausteine (email templates) through the documented V2 endpoints
+  `GET /v2/snippets` (optional `for_broker`) and `GET /v2/snippets/{id}`.
+  Their IDs are the `snippet_id` that `send_email` needs.
+
+### Fixed
+- `list_activity_types` said that "message" activity types are email
+  templates for `send_email`. They are not: Propstack refuses them as
+  `snippet_id` ("fehlerhafter Textbaustein"). The description now says so;
+  `send_email` asks for a Textbaustein ID instead.
+- `send_email` explains Propstack's 400 for an invalid Textbaustein or a
+  broker without a connected mailbox, and rejects invalid or empty
+  recipient lists before calling the API.
+
 ## [1.4.0] — 2026-12-04
 
 ### Added
@@ -22,13 +37,6 @@ All notable changes to this project are documented here. This project follows
   Other requests keep the retry.
 - `send_email` now says it sends immediately and points to `create_email_draft`.
   Note: `POST /v1/messages` always sends, even with `is_draft: true`.
-- `list_activity_types` said that "message" activity types are email
-  templates for `send_email`. They are not: Propstack refuses them as
-  `snippet_id` ("fehlerhafter Textbaustein"). The description now says so;
-  `send_email` asks for a Textbaustein ID instead.
-- `send_email` explains Propstack's 400 for an invalid Textbaustein or a
-  broker without a connected mailbox, and rejects invalid or empty
-  recipient lists before calling the API.
 
 ## [1.3.3] — 2026-12-03
 

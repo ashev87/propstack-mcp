@@ -40,7 +40,7 @@ interface ActivityDetail {
 const MAX_BODY_CHARS = 8000;
 
 /** Email bodies are HTML; reduce them to readable text. */
-function htmlToText(html: string): string {
+export function htmlToText(html: string): string {
   return html
     .replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, "")
     .replace(/<br\s*\/?>(\s*)/gi, "\n")
@@ -179,9 +179,9 @@ in the correct CRM activity feeds.
 Important:
 - broker_id must be a broker with a connected email account (otherwise
   Propstack refuses: "kein angeschlossenes Postfach")
-- snippet_id is the ID of a Textbaustein (Propstack: Verwaltung >
-  Textbausteine). The public API cannot list them, so ask the user for
-  the ID. Activity type IDs from list_activity_types are NOT Textbausteine.
+- snippet_id is the ID of a Textbaustein: get it from
+  list_email_templates (use for_broker with the sender's broker_id).
+  Activity type IDs from list_activity_types are NOT Textbausteine.
   The Textbaustein may contain merge fields that Propstack fills
   automatically (contact name, property details, etc.)
 - to[] are the recipient email addresses
@@ -194,7 +194,7 @@ Important:
       to: z.array(z.string().email()).min(1)
         .describe("Recipient email addresses"),
       snippet_id: z.number()
-        .describe("Textbaustein ID (Propstack: Verwaltung > Textbausteine); not an activity type ID"),
+        .describe("Textbaustein ID from list_email_templates; not an activity type ID"),
       cc: z.array(z.string().email()).optional()
         .describe("CC recipient email addresses"),
       client_ids: z.array(z.number()).optional()
@@ -224,8 +224,8 @@ Important:
           const hints: string[] = [];
           if (/Textbaustein/i.test(err.detail)) {
             hints.push(
-              `snippet_id ${args.snippet_id} is not a valid Textbaustein. Use the ID of a ` +
-              "Textbaustein from Propstack (Verwaltung > Textbausteine), not an activity type ID.",
+              `snippet_id ${args.snippet_id} is not a valid Textbaustein. Use an ID from ` +
+              "list_email_templates, not an activity type ID.",
             );
           }
           if (/Postfach/i.test(err.detail)) {
