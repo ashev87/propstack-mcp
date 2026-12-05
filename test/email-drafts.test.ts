@@ -136,3 +136,32 @@ describe("PropstackClient retryOnNetworkError", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("send_email Textbaustein and mailbox errors", () => {
+  it("explains an invalid Textbaustein and a missing mailbox", async () => {
+    const detail = '{"errors":["Es wurde ein fehlerhafter Textbaustein ausgewählt.","Der Benutzer hat kein angeschlossenes Postfach"]}';
+    const post = vi.fn().mockRejectedValue(new PropstackError(400, "Bad Request", detail, "/messages"));
+    const res = await emailHarness({ post }).call("send_email", { broker_id: 7, to: ["a@example.org"], snippet_id: 311379 });
+    expect(res.isError).toBe(true);
+    const text = res.content[0].text;
+    expect(text).toContain("Nothing was sent");
+    expect(text).toContain("snippet_id 311379 is not a valid Textbaustein");
+    expect(text).toContain("Broker 7 has no connected mailbox");
+  });
+
+  it("rejects invalid or missing recipients before calling the API", () => {
+    const { parse } = emailHarness({});
+    expect(parse("send_email", { broker_id: 1, to: ["nope"], snippet_id: 2 }).success).toBe(false);
+    expect(parse("send_email", { broker_id: 1, to: [], snippet_id: 2 }).success).toBe(false);
+  });
+
+  it("no longer tells callers to use activity types as snippet_id", async () => {
+    const { registerLookupTools } = await import("../src/tools/lookups.js");
+    const tools = new Map<string, string>();
+    const server = { tool: (name: string, description: string) => { tools.set(name, description); } } as unknown as McpServer;
+    registerLookupTools(server, {} as unknown as PropstackClient);
+    const d = tools.get("list_activity_types")!;
+    expect(d).not.toMatch(/→ snippet_id/);
+    expect(d).toContain("NOT email templates");
+  });
+});
