@@ -43,7 +43,7 @@ describe("policyFromEnv / isToolEnabled", () => {
 describe("createServer with a policy", () => {
   it("registers all tools with an open policy", () => {
     const { tools } = createServer({ apiKey: "", policy: OPEN_POLICY });
-    expect(tools.registered.length).toBeGreaterThanOrEqual(59);
+    expect(tools.registered.length).toBeGreaterThanOrEqual(60);
     expect(tools.skipped).toEqual([]);
   });
 

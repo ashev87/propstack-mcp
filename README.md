@@ -147,7 +147,7 @@ Get your Propstack API key:
 
 `delete_image` and the `position` / `is_floorplan` options of `update_image` use the Propstack **API V2 (beta)**, because the V1 API does not document these operations. V2 accepts the same API key; all other tools use V1.
 
-## Available Tools (59)
+## Available Tools (60)
 
 ### Contacts (Kontakte)
 
@@ -227,6 +227,7 @@ Get your Propstack API key:
 | Tool | Description |
 |---|---|
 | `list_documents` | List files attached to a property, project, or contact |
+| `get_document_content` | Read what a stored document says: PDF text page by page, images as images, plain text. No OCR for scans; Word and Excel files are not read |
 | `upload_document` | Upload a document (base64 data URI) |
 
 ### Images (Bilder)
@@ -390,6 +391,12 @@ Das Tool `match_contacts_to_property` erzeugt einen Uebereinstimmungs-Score (Ran
 Die Tools, die personenbezogene Daten in groesserem Umfang zurueckgeben — `search_contacts`, `search_properties`, `search_deals`, `full_contact_360` und `get_email` — unterstuetzen einen optionalen `fields`-Parameter. Damit lassen sich gezielt nur die benoetigten Felder abrufen (z. B. `["first_name", "last_name", "email"]`). Ohne `fields` bleibt das Verhalten unveraendert (alle Felder werden zurueckgegeben). Es wird empfohlen, dass Verantwortliche `fields` nutzen, um nur die fuer den jeweiligen Zweck erforderlichen Daten zu verarbeiten — im Sinne von **Datenschutz durch Technikgestaltung** (Art. 25 DSGVO).
 
 `list_inbound_emails` gibt grundsaetzlich nur Betreff, Datum und verknuepfte IDs zurueck — keine Absenderadressen, keine Namen und keinen E-Mail-Text. Der Inhalt einer einzelnen E-Mail wird erst mit `get_email` abgerufen.
+
+### Dokumentinhalte (`get_document_content`)
+
+`list_documents` gibt nur Titel und Kennzeichen eines Dokuments zurueck. Erst `get_document_content` laedt die Datei und uebergibt ihren Inhalt an das LLM. Dokumente wie Mietvertraege, Selbstauskuenfte, WEG-Protokolle oder Grundbuchauszuege enthalten oft deutlich mehr personenbezogene Daten als die CRM-Felder — auch Daten Dritter (Miteigentuemer, Mieter). Der Verantwortliche sollte festlegen, welche Dokumentarten ueber das LLM gelesen werden duerfen. Wer das Tool nicht braucht, schaltet es mit `PROPSTACK_DISABLED_TOOLS=get_document_content` ab.
+
+Der Server laedt die Datei ueber den signierten Link, den Propstack liefert, direkt in den Arbeitsspeicher und speichert sie nicht.
 
 ### Audit-Logging / Zugriffskontrolle
 

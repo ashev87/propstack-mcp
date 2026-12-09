@@ -5,6 +5,15 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+- `get_document_content` reads what a document stored in Propstack says. The
+  server downloads the file itself and returns PDF text page by page, images
+  as images and plain text as text. Until now `list_documents` only gave the
+  assistant a signed link, which most assistants cannot open. Scanned PDFs
+  without a text layer and Word or Excel files are not read; the reply says
+  so. It is a read tool, so it works with `PROPSTACK_READONLY`; switch it off
+  with `PROPSTACK_DISABLED_TOOLS=get_document_content`.
+
 ## [1.6.0] — 2026-12-09
 
 ### Added
