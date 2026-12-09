@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-09
+
 ### Added
 - `get_document_content` reads what a document stored in Propstack says. The
   server downloads the file itself and returns PDF text page by page, images
