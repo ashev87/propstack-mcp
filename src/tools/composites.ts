@@ -13,6 +13,7 @@ import type {
 } from "../types/propstack.js";
 import { textResult, errorResult, fmt, fmtPrice, fmtArea, formatError, stripUndefined, unwrapNumber, unwrapPropstackValue, validateFields, renderFieldValue, CONTACT_FIELDS, isGermanMobile } from "./helpers.js";
 import { enrichDealsWithStageNames, fetchPipelines } from "./deals.js";
+import { phoneSearchVariants, normalizeContactsResponse } from "./contacts.js";
 
 function daysBetween(from: string, to: Date): number {
   return Math.floor((to.getTime() - new Date(from).getTime()) / (1000 * 60 * 60 * 24));
@@ -20,6 +21,154 @@ function daysBetween(from: string, to: Date): number {
 
 function contactName(c: PropstackContact): string {
   return fmt(c.name) !== "none" ? fmt(c.name) : ([fmt(c.first_name, ""), fmt(c.last_name, "")].filter(Boolean).join(" ") || "Unknown");
+}
+
+// ── Lead intake helpers ─────────────────────────────────────────────
+
+interface ExistingLead {
+  contact: PropstackContact;
+  matchedBy: "email" | "phone";
+  /** Further contacts that matched the same email or phone. */
+  others: number;
+}
+
+/**
+ * Find a contact for an incoming lead: by email first, then by phone in each
+ * format Propstack might hold it in. The two are searched separately; one
+ * request with both filters only finds contacts that match both, which
+ * misses the usual case of a known person writing from a new address.
+ */
+export async function findExistingLead(
+  client: PropstackClient,
+  email?: string,
+  phone?: string,
+): Promise<ExistingLead | null> {
+  if (email && email.trim()) {
+    const raw = await client.get<PropstackPaginatedResponse<PropstackContact> | PropstackContact[]>(
+      "/contacts",
+      { params: { email: email.trim() } },
+    );
+    const data = normalizeContactsResponse(raw).data ?? [];
+    if (data.length > 0) return { contact: data[0]!, matchedBy: "email", others: data.length - 1 };
+  }
+  if (phone && phone.trim()) {
+    for (const variant of phoneSearchVariants(phone.trim())) {
+      const raw = await client.get<PropstackPaginatedResponse<PropstackContact> | PropstackContact[]>(
+        "/contacts",
+        { params: { phone_number: variant } },
+      );
+      const data = normalizeContactsResponse(raw).data ?? [];
+      if (data.length > 0) return { contact: data[0]!, matchedBy: "phone", others: data.length - 1 };
+    }
+  }
+  return null;
+}
+
+/**
+ * What to write to a contact that already exists: only fields it leaves
+ * empty. Anything it already holds stays, and a differing name or email is
+ * returned in `kept` so the caller can report it.
+ */
+export function planContactFill(
+  existing: PropstackContact,
+  lead: { first_name: string; last_name: string; phone?: string | undefined; email?: string | undefined; source_id?: number | undefined; broker_id?: number | undefined },
+): { fill: Record<string, unknown>; kept: string[] } {
+  const fill: Record<string, unknown> = {};
+  const kept: string[] = [];
+  const has = (v: unknown) => fmt(v, "") !== "";
+  const same = (a: unknown, b: string) => fmt(a, "").trim().toLowerCase() === b.trim().toLowerCase();
+
+  if (!has(existing.first_name) && !has(existing.last_name) && !has(existing.name)) {
+    fill["first_name"] = lead.first_name;
+    fill["last_name"] = lead.last_name;
+  } else {
+    const current = contactName(existing);
+    const incoming = `${lead.first_name} ${lead.last_name}`.trim();
+    if (current !== "Unknown" && !same(current, incoming)) {
+      kept.push(`Name on file is "${current}"; the lead gave "${incoming}". Not changed.`);
+    }
+  }
+
+  if (lead.email) {
+    if (!has(existing.email)) fill["email"] = lead.email;
+    else if (!same(existing.email, lead.email)) {
+      kept.push(`Email on file is ${fmt(existing.email)}; the lead wrote from ${lead.email}. Not changed — add it by hand if it should be kept.`);
+    }
+  }
+
+  if (lead.phone) {
+    const anyPhone = has(existing.phone) || has(existing.home_cell) || has(existing.home_phone) || has(existing.office_phone);
+    if (!anyPhone) fill[isGermanMobile(lead.phone) ? "home_cell" : "home_phone"] = lead.phone;
+  }
+
+  if (lead.source_id && !existing.client_source_id && !existing.client_source) fill["client_source_id"] = lead.source_id;
+  if (lead.broker_id && !existing.broker_id && !existing.broker) fill["broker_id"] = lead.broker_id;
+
+  return { fill, kept };
+}
+
+const OWNER_PIPELINE = /eigent[üu]mer|eigentuemer|owner|akquise|acquisition|verk[äa]ufer|verkaeufer|seller|vermieter|landlord/i;
+const BUYER_PIPELINE = /k[äa]ufer|kaeufer|kaufinteress|buyer|\bkauf|verkauf/i;
+const TENANT_PIPELINE = /mieter|mietinteress|tenant|\bmiet|vermietung|rental/i;
+
+/**
+ * The pipeline an incoming lead for a property belongs in: buyers for a
+ * sale, tenants for a rental. Owner/acquisition pipelines are never used.
+ * Returns null when it can't be told apart — the caller then creates no
+ * deal instead of filing the lead in the wrong pipeline.
+ */
+export function pickLeadPipeline(
+  pipelines: PropstackDealPipeline[],
+  marketingType: string | null,
+): PropstackDealPipeline | null {
+  const usable = pipelines.filter((p) => (p.deal_stages?.length ?? 0) > 0);
+  if (usable.length === 0) return null;
+  if (usable.length === 1) return usable[0]!;
+
+  const pattern = marketingType === "BUY" ? BUYER_PIPELINE : marketingType === "RENT" ? TENANT_PIPELINE : null;
+  if (!pattern) return null;
+
+  const notOwner = usable.filter((p) => !OWNER_PIPELINE.test(p.name ?? ""));
+  const byName = notOwner.filter((p) => pattern.test(p.name ?? ""));
+  if (byName.length === 1) return byName[0]!;
+  if (byName.length > 1) return null;
+
+  // No pipeline name says it; look at the stage names instead.
+  const byStage = notOwner.filter((p) => (p.deal_stages ?? []).some((st) => pattern.test(st.name ?? "")));
+  return byStage.length === 1 ? byStage[0]! : null;
+}
+
+async function resolveLeadStage(
+  client: PropstackClient,
+  propertyId: number,
+  stageId?: number,
+  pipelineId?: number,
+): Promise<{ stageId?: number | undefined; pipelineId?: number | undefined; label?: string | undefined; reason?: string | undefined }> {
+  if (stageId) return { stageId, pipelineId };
+
+  const [pipelinesRes, propertyRes] = await Promise.allSettled([
+    fetchPipelines(client),
+    client.get<PropstackProperty>(`/units/${propertyId}`, { params: { new: 1 } }),
+  ]);
+  if (pipelinesRes.status !== "fulfilled" || pipelinesRes.value.length === 0) {
+    return { reason: "no deal pipelines could be read. Create the deal with create_deal." };
+  }
+  const marketingType = propertyRes.status === "fulfilled" ? fmt(propertyRes.value.marketing_type, "") || null : null;
+  const pipeline = pickLeadPipeline(pipelinesRes.value, marketingType);
+  if (!pipeline) {
+    const names = pipelinesRes.value.map((p) => `${p.name ?? "?"} (ID: ${p.id})`).join(", ");
+    return {
+      reason: `could not tell which pipeline fits this ${marketingType ?? "property"} lead (${names}). ` +
+        `Call create_deal with the right deal_stage_id, or pass deal_stage_id here.`,
+    };
+  }
+  const first = [...(pipeline.deal_stages ?? [])]
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || (a.chance ?? 0) - (b.chance ?? 0))[0]!;
+  return {
+    stageId: first.id,
+    pipelineId: pipeline.id,
+    label: `"${first.name ?? `Stage #${first.id}`}" (${pipeline.name ?? `Pipeline #${pipeline.id}`})`,
+  };
 }
 
 // ── Search-profile ↔ property scoring (shared by both matching tools) ──
@@ -40,11 +189,31 @@ const FEATURE_LABELS: Record<string, string> = {
   rented: "Rented",
 };
 
-function profileFeatureWanted(value: unknown): boolean | null {
-  const v = unwrapPropstackValue(value);
-  if (v === true || v === "true") return true;
-  if (v === false || v === "false") return false;
+/**
+ * Read a yes/no value in any of the shapes Propstack uses: a boolean, the
+ * strings "true"/"false", or a `{ value, pretty_value }` object whose
+ * pretty_value is "Ja"/"Nein". Returns null when nothing usable is there.
+ */
+export function toBool(value: unknown): boolean | null {
+  let v: unknown = value;
+  if (v !== null && typeof v === "object" && "value" in (v as Record<string, unknown>)) {
+    const raw = (v as Record<string, unknown>)["value"];
+    v = raw === null || raw === undefined ? unwrapPropstackValue(value) : raw;
+  } else {
+    v = unwrapPropstackValue(value);
+  }
+  if (v === true || v === false) return v;
+  if (typeof v === "number") return v === 1 ? true : v === 0 ? false : null;
+  if (typeof v === "string") {
+    const t = v.trim().toLowerCase();
+    if (["true", "ja", "yes", "1"].includes(t)) return true;
+    if (["false", "nein", "no", "0"].includes(t)) return false;
+  }
   return null;
+}
+
+function profileFeatureWanted(value: unknown): boolean | null {
+  return toBool(value);
 }
 
 /**
@@ -62,13 +231,14 @@ export function scoreProfileAgainstProperty(
   const mismatches: string[] = [];
 
   // Marketing type (weight: 3)
-  if (sp.marketing_type && property.marketing_type) {
+  const propMarketing = fmt(property.marketing_type, "");
+  if (sp.marketing_type && propMarketing) {
     maxScore += 3;
-    if (sp.marketing_type === property.marketing_type) {
+    if (sp.marketing_type === propMarketing) {
       score += 3;
       matches.push(`Type: ${sp.marketing_type}`);
     } else {
-      mismatches.push(`Type: wants ${sp.marketing_type}, property is ${property.marketing_type}`);
+      mismatches.push(`Type: wants ${sp.marketing_type}, property is ${propMarketing}`);
     }
   }
 
@@ -161,8 +331,17 @@ export function scoreProfileAgainstProperty(
   const spRecord = sp as unknown as Record<string, unknown>;
   for (const [key, label] of Object.entries(FEATURE_LABELS)) {
     const wanted = profileFeatureWanted(spRecord[key]);
-    const has = unwrapPropstackValue(record[key]);
-    if (wanted === null || (has !== true && has !== false)) continue;
+    if (wanted === null) continue;
+    const has = toBool(record[key]);
+    if (has === null) {
+      // A required feature the property record doesn't confirm must not
+      // score as a full match: count it, and tell the agent to check.
+      if (wanted) {
+        maxScore += 1;
+        mismatches.push(`${label}: required, not recorded on the property`);
+      }
+      continue;
+    }
     maxScore += 1;
     if (has === wanted) {
       score += 1;
@@ -732,13 +911,20 @@ log notes, create deal if specific property, and set follow-up reminder.
 Perfect for post-call processing from a voice agent. Handles the entire
 intake in one tool call:
 
-1. If phone or email provided → search for existing contact (dedup)
-2. If found → update contact; if not → create new contact
-3. If notes provided → log as a note task
-4. If property_id provided → create deal at first pipeline stage
-5. Create follow-up reminder for broker (due tomorrow 9am)
+1. Looks for an existing contact, first by email, then by phone (any
+   format). One match on either is enough.
+2. Found → that contact is reused. Only empty fields are filled in; a
+   different name or email on the existing contact is NOT overwritten and
+   is reported instead. Not found → a new contact is created.
+3. If property_id is given → creates a deal in the pipeline that fits the
+   property (buyer pipeline for a sale, tenant pipeline for a rental),
+   at its first stage. Pass deal_stage_id to choose the stage yourself.
+   If the right pipeline can't be told apart, no deal is created and the
+   reply says so. An existing deal for the same contact and property is kept.
+4. If notes are given → logs them as a note
+5. Creates a follow-up reminder for the broker (due tomorrow 9am)
 
-Returns what was done: created vs updated, IDs of all created records.`,
+Returns what was done: created vs reused, IDs of all created records.`,
     {
       first_name: z.string()
         .describe("Contact first name"),
@@ -758,110 +944,117 @@ Returns what was done: created vs updated, IDs of all created records.`,
         .describe("Free text about what the lead is looking for (logged as note, not parsed into search profile)"),
       property_id: z.number().optional()
         .describe("Specific property ID the lead is interested in (creates a deal)"),
+      deal_stage_id: z.number().optional()
+        .describe("Pipeline stage for the deal (use list_pipelines). Omit to use the first stage of the pipeline that fits the property."),
+      deal_pipeline_id: z.number().optional()
+        .describe("Pipeline for the deal; only needed together with deal_stage_id when several pipelines share stage IDs"),
     },
     async (args) => {
       try {
-        let contactId: number | undefined;
-        let action: "created" | "updated" = "created";
+        // Step 1: Dedup — email first, then phone. Each is its own search:
+        // sending both in one request only matches contacts that have both.
+        const existing = await findExistingLead(client, args.email, args.phone);
 
-        // Step 1: Dedup search
-        if (args.phone || args.email) {
-          const searchParams: Record<string, string | undefined> = {};
-          if (args.phone) searchParams["phone_number"] = args.phone;
-          if (args.email) searchParams["email"] = args.email;
+        // Step 2: Create or reuse the contact
+        let contactId: number;
+        let action: "created" | "reused" = "created";
+        const contactNotes: string[] = [];
 
-          const existing = await client.get<PropstackPaginatedResponse<PropstackContact>>(
-            "/contacts",
-            { params: searchParams },
-          );
-
-          if (existing.data && existing.data.length > 0) {
-            contactId = existing.data[0]!.id;
-            action = "updated";
+        if (existing) {
+          action = "reused";
+          contactId = existing.contact.id;
+          const { fill, kept } = planContactFill(existing.contact, args);
+          contactNotes.push(`Matched by ${existing.matchedBy}.`);
+          if (existing.others > 0) {
+            contactNotes.push(
+              `${existing.others} more contact(s) match the same ${existing.matchedBy}; check for duplicates.`,
+            );
           }
-        }
-
-        // Step 2: Create or update contact
-        const contactData: Record<string, unknown> = {
-          first_name: args.first_name,
-          last_name: args.last_name,
-        };
-        if (args.phone) contactData[isGermanMobile(args.phone) ? "home_cell" : "home_phone"] = args.phone;
-        if (args.email) contactData["email"] = args.email;
-        if (args.source_id) contactData["client_source_id"] = args.source_id;
-        if (args.broker_id) contactData["broker_id"] = args.broker_id;
-
-        if (contactId) {
-          await client.put<PropstackContact>(
-            `/contacts/${contactId}`,
-            { body: { client: contactData } },
-          );
+          contactNotes.push(...kept);
+          if (Object.keys(fill).length > 0) {
+            await client.put<PropstackContact>(`/contacts/${contactId}`, { body: { client: fill } });
+            contactNotes.push(`Filled in: ${Object.keys(fill).join(", ")}.`);
+          }
         } else {
-          const created = await client.post<PropstackContact>(
-            "/contacts",
-            { body: { client: contactData } },
-          );
+          const contactData: Record<string, unknown> = {
+            first_name: args.first_name,
+            last_name: args.last_name,
+          };
+          if (args.phone) contactData[isGermanMobile(args.phone) ? "home_cell" : "home_phone"] = args.phone;
+          if (args.email) contactData["email"] = args.email;
+          if (args.source_id) contactData["client_source_id"] = args.source_id;
+          if (args.broker_id) contactData["broker_id"] = args.broker_id;
+          const created = await client.post<PropstackContact>("/contacts", { body: { client: contactData } });
           contactId = created.id;
         }
 
-        // Step 3+: Parallel tasks — note, deal, reminder
-        const parallelTasks: Promise<unknown>[] = [];
-        let noteIdx = -1;
-        let dealIdx = -1;
-        let reminderIdx = -1;
+        const lines: string[] = [
+          `## Lead Intake Complete`,
+          "",
+          `Action: Contact **${action}**`,
+          `Contact: ${existing ? contactName(existing.contact) : `${args.first_name} ${args.last_name}`} (ID: ${contactId})`,
+          ...contactNotes.map((n) => `  ${n}`),
+        ];
 
-        // Note
-        const noteBody = [args.notes, args.property_interest ? `Interest: ${args.property_interest}` : null]
-          .filter(Boolean)
-          .join("\n\n");
-        if (noteBody) {
-          noteIdx = parallelTasks.length;
-          parallelTasks.push(
-            client.post<PropstackTask>("/tasks", {
-              body: {
-                task: {
-                  title: `Lead intake: ${args.first_name} ${args.last_name}`,
-                  body: noteBody,
-                  client_ids: [contactId],
-                  broker_id: args.broker_id,
-                },
-              },
-            }),
-          );
-        }
-
-        // Deal
+        // Step 3: Deal — before the tasks. A task that links contact and
+        // property makes Propstack create a stageless deal on its own, and
+        // the deal request then fails with "Dieser Deal existiert bereits".
         if (args.property_id) {
-          // Get first pipeline stage
-          const pipelines = await fetchPipelines(client);
-          const firstPipeline = pipelines[0];
-          const firstStage = firstPipeline?.deal_stages?.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0];
-
-          if (firstStage) {
-            dealIdx = parallelTasks.length;
-            parallelTasks.push(
-              client.post<PropstackDeal>("/client_properties", {
+          const stage = await resolveLeadStage(client, args.property_id, args.deal_stage_id, args.deal_pipeline_id);
+          if (!stage.stageId) {
+            lines.push(`Deal: not created — ${stage.reason}`);
+          } else {
+            try {
+              const deal = await client.post<PropstackDeal>("/client_properties", {
                 body: {
-                  client_property: {
+                  client_property: stripUndefined({
                     client_id: contactId,
                     property_id: args.property_id,
-                    deal_stage_id: firstStage.id,
-                    deal_pipeline_id: firstPipeline!.id,
+                    deal_stage_id: stage.stageId,
+                    deal_pipeline_id: stage.pipelineId,
                     broker_id: args.broker_id,
-                  },
+                  }),
                 },
-              }),
-            );
+              });
+              lines.push(
+                `Deal: created (ID: ${deal.id}) for property ${args.property_id}` +
+                (stage.label ? ` in ${stage.label}` : ""),
+              );
+            } catch (err) {
+              const message = formatError(err);
+              if (/existiert bereits|already exists/i.test(message)) {
+                lines.push(`Deal: this contact is already linked to property ${args.property_id}; the existing deal was kept.`);
+              } else {
+                lines.push(`Deal: failed to create — ${message}`);
+              }
+            }
           }
         }
 
-        // Follow-up reminder (due tomorrow 9am)
+        // Step 4+5: Note and follow-up reminder
+        const noteBody = [args.notes, args.property_interest ? `Interest: ${args.property_interest}` : null]
+          .filter(Boolean)
+          .join("\n\n");
+        const propertyIds = args.property_id ? [args.property_id] : undefined;
+
         const tomorrow = new Date();
         tomorrow.setDate(tomorrow.getDate() + 1);
         tomorrow.setHours(9, 0, 0, 0);
 
-        reminderIdx = parallelTasks.length;
-        parallelTasks.push(
+        const [noteRes, reminderRes] = await Promise.allSettled([
+          noteBody
+            ? client.post<PropstackTask>("/tasks", {
+                body: {
+                  task: {
+                    title: `Lead intake: ${args.first_name} ${args.last_name}`,
+                    body: noteBody,
+                    client_ids: [contactId],
+                    property_ids: propertyIds,
+                    broker_id: args.broker_id,
+                  },
+                },
+              })
+            : Promise.resolve(null),
           client.post<PropstackTask>("/tasks", {
             body: {
               task: {
@@ -871,47 +1064,23 @@ Returns what was done: created vs updated, IDs of all created records.`,
                 remind_at: tomorrow.toISOString(),
                 done: false,
                 client_ids: [contactId],
-                property_ids: args.property_id ? [args.property_id] : undefined,
+                property_ids: propertyIds,
                 broker_id: args.broker_id,
               },
             },
           }),
-        );
+        ]);
 
-        const results = await Promise.allSettled(parallelTasks);
-
-        // Build response
-        const lines: string[] = [
-          `## Lead Intake Complete`,
-          "",
-          `Action: Contact **${action}**`,
-          `Contact: ${args.first_name} ${args.last_name} (ID: ${contactId})`,
-        ];
-
-        if (noteIdx >= 0) {
-          const noteRes = results[noteIdx]!;
-          if (noteRes.status === "fulfilled") {
-            const note = noteRes.value as PropstackTask;
-            lines.push(`Note: logged (ID: ${note.id})`);
-          } else {
+        if (noteBody) {
+          if (noteRes.status === "fulfilled" && noteRes.value) {
+            lines.push(`Note: logged (ID: ${noteRes.value.id})`);
+          } else if (noteRes.status === "rejected") {
             lines.push(`Note: failed to create — ${formatError(noteRes.reason)}`);
           }
         }
 
-        if (dealIdx >= 0) {
-          const dealRes = results[dealIdx]!;
-          if (dealRes.status === "fulfilled") {
-            const deal = dealRes.value as PropstackDeal;
-            lines.push(`Deal: created (ID: ${deal.id}) for property ${args.property_id}`);
-          } else {
-            lines.push(`Deal: failed to create — ${formatError(dealRes.reason)}`);
-          }
-        }
-
-        const reminderRes = results[reminderIdx]!;
         if (reminderRes.status === "fulfilled") {
-          const reminder = reminderRes.value as PropstackTask;
-          lines.push(`Follow-up: reminder set for ${tomorrow.toLocaleDateString("de-DE")} 09:00 (ID: ${reminder.id})`);
+          lines.push(`Follow-up: reminder set for ${tomorrow.toLocaleDateString("de-DE")} 09:00 (ID: ${reminderRes.value.id})`);
         } else {
           lines.push(`Follow-up: failed to create reminder — ${formatError(reminderRes.reason)}`);
         }
@@ -948,8 +1117,10 @@ Logic:
     async (args) => {
       try {
         // Step 1: Get property
+        // new=1 is the shape that carries the feature flags (lift, balcony, …)
         const property = await client.get<PropstackProperty>(
           `/units/${args.property_id}`,
+          { params: { new: 1 } },
         );
 
         // Step 2: Get search profiles (paginate, capped by max_profiles)
@@ -1028,10 +1199,29 @@ Logic:
           "",
         ].join("\n");
 
+        // Names for the shortlist, a few at a time; an ID is shown if a lookup fails.
+        const names = new Map<number, string>();
+        const ids = [...new Set(top.map((m) => m.clientId).filter((id): id is number => typeof id === "number"))];
+        for (let i = 0; i < ids.length; i += 5) {
+          const batch = ids.slice(i, i + 5);
+          const found = await Promise.allSettled(
+            batch.map((id) => client.get<PropstackContact>(`/contacts/${id}`)),
+          );
+          found.forEach((r, j) => {
+            if (r.status === "fulfilled" && r.value) {
+              const name = contactName(r.value);
+              if (name !== "Unknown") names.set(batch[j]!, name);
+            }
+          });
+        }
+
         const matchLines = top.map((m, i) => {
           const pct = m.maxScore > 0 ? Math.round((m.score / m.maxScore) * 100) : 0;
+          const who = typeof m.clientId === "number" && names.has(m.clientId)
+            ? `${names.get(m.clientId)} (Contact #${m.clientId})`
+            : `Contact #${m.clientId}`;
           return [
-            `**${i + 1}. Contact #${m.clientId}** — Score: ${m.score}/${m.maxScore} (${pct}%) — Profile #${m.profileId}`,
+            `**${i + 1}. ${who}** — Score: ${m.score}/${m.maxScore} (${pct}%) — Profile #${m.profileId}`,
             m.matches.length ? `  Matches: ${m.matches.join(", ")}` : null,
             m.mismatches.length ? `  Mismatches: ${m.mismatches.join(", ")}` : null,
           ].filter(Boolean).join("\n");
@@ -1104,6 +1294,8 @@ Scores are a shortlist for the agent to review, not an automatic decision.`,
         for (const sp of profiles) {
           const params: Record<string, string | number | boolean | undefined> = {
             with_meta: 1,
+            // Without expand the list omits rs_type and the feature flags.
+            expand: 1,
             per_page: 100,
             marketing_type: sp.marketing_type ?? undefined,
             price_from: sp.price ?? undefined,

@@ -35,6 +35,31 @@ function formatSection(
   return lines.length > 0 ? `${title}:\n${lines.join("\n")}` : null;
 }
 
+/**
+ * The tools take `status` (as the search filter does), but Propstack stores
+ * it as `property_status_id` and rejects `status` on write with
+ * "unknown attribute 'status' for Property".
+ */
+export function toPropertyWriteBody(fields: Record<string, unknown>): Record<string, unknown> {
+  const { status, ...rest } = fields;
+  const body = stripUndefined(rest) as Record<string, unknown>;
+  if (status !== undefined && status !== null) body["property_status_id"] = status;
+  return body;
+}
+
+/** A line to append when the status sent was not the status read back. */
+function statusNotApplied(record: PropstackProperty | null, wanted: unknown): string {
+  if (wanted === undefined || wanted === null || !record) return "";
+  const status = record.property_status as { id?: unknown } | null | undefined;
+  // Only judge when Propstack gives a comparable ID (or no status at all).
+  if (status && typeof status.id !== "number") return "";
+  const got = status?.id;
+  if (got === wanted) return "";
+  return `\n\nNote: status ${String(wanted)} was sent, but Propstack reports ` +
+    `${got === undefined || got === null ? "no status" : `status ${got}`} for this property. ` +
+    `Check the ID with get_property_statuses.`;
+}
+
 function formatProperty(p: PropstackProperty): string {
   const title = fmt(p.title, "Untitled");
   const marketingType = fmt(p.marketing_type);
@@ -538,15 +563,15 @@ rs_category provides sub-types (e.g. PENTHOUSE, VILLA, MAISONETTE for APARTMENT/
       try {
         const res = await client.post<PropstackProperty>(
           "/units",
-          { body: { property: stripUndefined(args) } },
+          { body: { property: toPropertyWriteBody(args) } },
         );
         const { record, id } = await readBack<PropstackProperty>(
           res, "title", (pid) => client.get<PropstackProperty>(`/units/${pid}`, { params: { new: 1 } }),
         );
 
-        return textResult(record
+        return textResult((record
           ? `Property created successfully.\n\n${formatProperty(record)}`
-          : `Property created successfully (ID: ${id ?? "unknown"}).`);
+          : `Property created successfully (ID: ${id ?? "unknown"}).`) + statusNotApplied(record, args.status));
       } catch (err) {
         return errorResult("Property", err);
       }
@@ -611,15 +636,15 @@ Use get_property_statuses to look up valid status IDs.`,
         const { id, ...fields } = args;
         const res = await client.put<PropstackProperty>(
           `/units/${id}`,
-          { body: { property: stripUndefined(fields) } },
+          { body: { property: toPropertyWriteBody(fields) } },
         );
         const { record } = await readBack<PropstackProperty>(
           res, "title", (pid) => client.get<PropstackProperty>(`/units/${pid}`, { params: { new: 1 } }), id,
         );
 
-        return textResult(record
+        return textResult((record
           ? `Property updated successfully.\n\n${formatProperty(record)}`
-          : `Property updated successfully (ID: ${id}).`);
+          : `Property updated successfully (ID: ${id}).`) + statusNotApplied(record, fields.status));
       } catch (err) {
         return errorResult("Property", err);
       }
