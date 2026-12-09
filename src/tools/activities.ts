@@ -18,6 +18,55 @@ function getActivityType(a: PropstackActivity): string {
   return "—";
 }
 
+/** "Name (ID: n), Name (ID: n)" from the list endpoint's parallel arrays. */
+function linkedLine(label: string, ids?: number[] | null, names?: string[] | null): string | null {
+  const idList = ids ?? [];
+  const nameList = (names ?? []).map((n) => fmt(n, "")).filter(Boolean);
+  if (idList.length === 0 && nameList.length === 0) return null;
+  if (nameList.length === idList.length) {
+    return `${label}: ${idList.map((id, i) => `${nameList[i]} (ID: ${id})`).join(", ")}`;
+  }
+  if (nameList.length > 0) return `${label}: ${nameList.join(", ")}`;
+  return `${label} ID: ${idList.join(", ")}`;
+}
+
+/** Hours between UTC and German time at the given UTC hour of that day (1 in winter, 2 in summer). */
+function germanOffsetHours(date: string, utcHour: number): number {
+  const at = new Date(`${date}T${String(utcHour).padStart(2, "0")}:00:00Z`);
+  const hour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", hourCycle: "h23" })
+    .formatToParts(at).find((part) => part.type === "hour")?.value;
+  return (Number(hour) - utcHour + 24) % 24;
+}
+
+/**
+ * Propstack wants "2026-11-01T00:00:00+01:00". A plain date is read as German
+ * time: start of the day for a "from" value, end of the day for a "to" value.
+ * A full timestamp is passed on as it is. Returns null for anything else.
+ */
+export function toPropstackTime(value: string, endOfDay: boolean): string | null {
+  const v = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    if (Number.isNaN(new Date(`${v}T12:00:00Z`).getTime())) return null;
+    // Sampled near the start or the end of the day, so the two days the clocks change come out right.
+    const offset = germanOffsetHours(v, endOfDay ? 21 : 0);
+    return `${v}T${endOfDay ? "23:59:59" : "00:00:00"}+0${offset}:00`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(v)) {
+    return Number.isNaN(new Date(v).getTime()) ? null : v;
+  }
+  return null;
+}
+
+const DATE_FILTERS = [
+  ["starts_at_from", false],
+  ["starts_at_to", true],
+  ["original_created_at_from", false],
+  ["original_created_at_to", true],
+] as const;
+
+/** Propstack answers with an error when a list is paged past this many entries. */
+const PAGING_LIMIT = 10_000;
+
 function formatActivity(a: PropstackActivity): string {
   const lines: (string | null)[] = [
     `**${fmt(a.title, "Untitled")}** (ID: ${a.id})`,
@@ -31,15 +80,21 @@ function formatActivity(a: PropstackActivity): string {
     lines.push(`Contact: ${name} (ID: ${a.client.id})`);
   } else if (a.client_id) {
     lines.push(`Contact ID: ${a.client_id}`);
+  } else {
+    lines.push(linkedLine("Contact", a.client_ids, a.client_names));
   }
 
   if (a.property) {
     lines.push(propertyLine(a.property));
   } else if (a.property_id) {
     lines.push(`Property ID: ${a.property_id}`);
+  } else {
+    lines.push(linkedLine("Property", a.property_ids, a.property_names));
   }
 
   if (a.project_id) lines.push(`Project ID: ${a.project_id}`);
+  else lines.push(linkedLine("Project", a.project_ids, a.project_names));
+  if (a.creator_id && a.creator_id !== a.broker_id) lines.push(`Created by user ID: ${a.creator_id}`);
   lines.push(`Date: ${fmt(a.created_at)}`);
 
   return lines.filter(Boolean).join("\n");
@@ -136,12 +191,39 @@ Activity types:
 - sms: SMS messages
 - letter: Letters (Briefe)
 
-Use list_activity_types to see all valid types for this account.`,
+Use list_activity_types to see all valid types for this account.
+
+Counting and periods:
+- To answer "how many", set count_only: true. The reply is the number of
+  matching activities and no entries, so one count is one call. Count per
+  month, type or user by calling once per combination.
+- starts_at_from / starts_at_to: activities whose own date is in the period
+  (start of an appointment, due date of a task).
+- original_created_at_from / original_created_at_to: activities that were
+  entered in the period, whatever date they carry.
+- A plain date (2026-11-01) is read as German time, a "to" date to the end
+  of that day.
+- An email can appear once per user mailbox, so an email to several users
+  can count more than once.
+- Propstack cannot group. "Top properties by activity" needs one count per
+  property_id, or a script against the API for a whole account.`,
     {
       type: z.enum(["message", "note", "reminder", "event", "policy", "cancelation", "decision", "sms", "letter"]).optional()
         .describe("Filter by activity type"),
       broker_id: z.number().optional()
-        .describe("Filter by broker ID"),
+        .describe("Filter by the user the activity belongs to or is assigned to"),
+      creator_id: z.number().optional()
+        .describe("Filter by the user who created the activity"),
+      starts_at_from: z.string().optional()
+        .describe("Own date of the activity from: '2026-11-01' or '2026-11-01T00:00:00+01:00'"),
+      starts_at_to: z.string().optional()
+        .describe("Own date of the activity to: '2026-11-30' (end of day) or a full timestamp"),
+      original_created_at_from: z.string().optional()
+        .describe("Entered in Propstack from: '2026-11-01' or a full timestamp"),
+      original_created_at_to: z.string().optional()
+        .describe("Entered in Propstack to: '2026-11-30' (end of day) or a full timestamp"),
+      count_only: z.boolean().optional()
+        .describe("Return only the number of matching activities, no entries"),
       client_id: z.number().optional()
         .describe("Filter by contact ID — show all activity for this contact"),
       property_id: z.number().optional()
@@ -161,9 +243,41 @@ Use list_activity_types to see all valid types for this account.`,
       try {
         // Propstack filters the feed by `item_type`; a `type` parameter is
         // ignored and returned every kind of activity.
-        const { type, ...rest } = args;
+        const { type, count_only, ...rest } = args;
         const params: Record<string, string | number | boolean | undefined> = { ...rest };
         if (type) params["item_type"] = type;
+
+        const period: string[] = [];
+        for (const [name, endOfDay] of DATE_FILTERS) {
+          const given = args[name];
+          if (given === undefined) continue;
+          const time = toPropstackTime(given, endOfDay);
+          if (!time) {
+            return { ...textResult(`${name}: "${given}" is not a date. Use 2026-11-01 or 2026-11-01T00:00:00+01:00.`), isError: true as const };
+          }
+          params[name] = time;
+          period.push(`${name} ${time}`);
+        }
+
+        if (count_only) {
+          params["per"] = 1;
+          delete params["page"];
+          const counted = await client.get<PropstackPaginatedResponse<PropstackActivity>>("/activities", { params });
+          const total = counted.meta?.total_count;
+          if (total === undefined) {
+            return { ...textResult("Propstack returned no total for this query, so there is no count."), isError: true as const };
+          }
+          const filters = [
+            type ? `type ${type}` : null,
+            ...period,
+            ...(["broker_id", "creator_id", "client_id", "property_id", "project_id"] as const)
+              .map((key) => (args[key] !== undefined ? `${key} ${args[key]}` : null)),
+          ].filter(Boolean);
+          return textResult(
+            `${total} activities match` + (filters.length ? ` (${filters.join(", ")}).` : " (no filter: the whole account).") +
+            (type === "message" || !type ? "\nAn email can appear once per user mailbox, so an email to several users can count more than once." : ""),
+          );
+        }
 
         const res = await client.get<PropstackPaginatedResponse<PropstackActivity>>(
           "/activities",
@@ -186,7 +300,11 @@ Use list_activity_types to see all valid types for this account.`,
           : `Found ${data.length} activities:\n\n`;
 
         const formatted = data.map(formatActivity).join("\n\n---\n\n");
-        return textResult(header + formatted);
+        const total = res.meta?.total_count ?? 0;
+        const tail = total > PAGING_LIMIT
+          ? `\n\nPropstack only pages through the first ${PAGING_LIMIT.toLocaleString("en-US")} of these. Narrow the search with the date filters, or use count_only for totals.`
+          : "";
+        return textResult(header + formatted + tail);
       } catch (err) {
         return errorResult("Activity", err);
       }

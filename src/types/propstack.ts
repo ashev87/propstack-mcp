@@ -599,6 +599,16 @@ export interface PropstackActivity {
 
   created_at: string | null;
   updated_at: string | null;
+  starts_at?: string | null;
+  creator_id?: number | null;
+
+  // Linked records as the list endpoint returns them: parallel ID and name arrays
+  client_ids?: number[] | null;
+  client_names?: string[] | null;
+  property_ids?: number[] | null;
+  property_names?: string[] | null;
+  project_ids?: number[] | null;
+  project_names?: string[] | null;
 
   // Polymorphic source ids (activities aggregate from todos, appointments, notes, messages)
   todo_id?: number | null;

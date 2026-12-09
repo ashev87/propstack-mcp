@@ -207,7 +207,7 @@ Get your Propstack API key:
 
 | Tool | Description |
 |---|---|
-| `search_activities` | Full activity timeline for a contact, property, or project |
+| `search_activities` | Activity timeline for a contact, property, or project; filter by type, user and period; `count_only` returns just the number ("how many notes in November") |
 | `list_events` | Calendar events — viewings, meetings, filtered by date/state |
 
 ### Emails (E-Mails)
