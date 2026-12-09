@@ -5,6 +5,23 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+- `search_activities` filters by period: `starts_at_from` / `starts_at_to`
+  (the activity's own date) and `original_created_at_from` /
+  `original_created_at_to` (when it was entered). A plain date such as
+  `2026-11-01` is read as German time.
+- `search_activities` has `count_only`: it returns the number of matching
+  activities and no entries. "How many notes in November" is now one call
+  instead of paging through the feed.
+- `search_activities` filters by `creator_id`, the user who created the
+  activity.
+
+### Fixed
+- `search_activities` showed neither contact nor property for an entry. It
+  now prints the linked contacts, properties and projects with names and IDs.
+- `search_activities` now says when a result is longer than the 10,000
+  entries Propstack lets you page through.
+
 ## [1.7.0] — 2026-12-09
 
 ### Added
