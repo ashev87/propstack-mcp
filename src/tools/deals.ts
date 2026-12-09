@@ -41,6 +41,16 @@ export function enrichDealsWithStageNames(deals: PropstackDeal[], pipelines: Pro
   }
 }
 
+/** The record Propstack returned, with fields it left empty taken from what was sent. */
+export function withSentValues<T extends object>(returned: T, sent: Record<string, unknown>): T {
+  const out = { ...(returned as Record<string, unknown>) };
+  for (const [key, value] of Object.entries(sent)) {
+    if (value === undefined) continue;
+    if (out[key] === undefined || out[key] === null) out[key] = value;
+  }
+  return out as T;
+}
+
 function formatDeal(d: PropstackDeal): string {
   const clientName = d.client
     ? (fmt(d.client.name) !== "none" ? fmt(d.client.name) : [fmt(d.client.first_name, ""), fmt(d.client.last_name, "")].filter(Boolean).join(" ") || "Unnamed")
@@ -291,8 +301,11 @@ get_pipeline to find valid pipeline and stage IDs.`,
           fetchPipelines(client).catch(() => [] as PropstackDealPipeline[]),
         ]);
 
-        enrichDealsWithStageNames([deal], pipelines);
-        return textResult(`Deal created successfully.\n\n${formatDeal(deal)}`);
+        // Propstack answers with little more than the new ID. Show what was
+        // sent for anything the reply leaves out, not "Contact #?".
+        const shown = withSentValues(deal, args);
+        enrichDealsWithStageNames([shown], pipelines);
+        return textResult(`Deal created successfully.\n\n${formatDeal(shown)}`);
       } catch (err) {
         return errorResult("Deal", err);
       }

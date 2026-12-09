@@ -5,6 +5,45 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Added
+- `smart_lead_intake` accepts `deal_stage_id` (and `deal_pipeline_id`) to
+  choose the stage of the deal it creates.
+- `match_contacts_to_property` shows contact names next to the contact IDs.
+
+### Fixed
+- `smart_lead_intake` created a duplicate contact when a known person wrote
+  from a new email address. It searched with email and phone in one request,
+  which only finds contacts that match both. It now searches by email, then
+  by phone in each number format, and reuses the first match.
+- `smart_lead_intake` overwrote name, email, source and broker of a contact
+  it found. It now fills only empty fields and reports a differing name or
+  email instead of replacing it.
+- `smart_lead_intake` filed every lead in the first pipeline of the account,
+  usually the owner pipeline ("Neuer Eigentümer-Lead"). It now uses the buyer
+  pipeline for a sale and the tenant pipeline for a rental, and creates no
+  deal (and says so) when it cannot tell the pipelines apart.
+- `smart_lead_intake` sometimes reported "Dieser Deal existiert bereits" and
+  left a deal without a stage: the follow-up task links contact and property,
+  which makes Propstack create a deal on its own, and that raced the deal
+  request. The deal is now created first. A deal that already exists is
+  reported as kept, not as a failure.
+- `match_contacts_to_property` and `match_properties_to_contact` ignored
+  feature criteria (lift, balcony, garden, kitchen, cellar, rented), so a
+  flat without a lift scored 100% for a profile that requires one. The
+  property is now read in the shape that carries these flags (`new=1`,
+  `expand=1` for lists; the list also lacked `rs_type`), yes/no values are
+  read in every shape Propstack uses, and a required feature the property
+  does not record counts against the score with a note to check it.
+- `create_property` and `update_property` failed with "unknown attribute
+  'status' for Property" whenever `status` was given. The value is now sent
+  as `property_status_id`, and the reply says so if Propstack did not apply
+  it.
+- `list_events` showed "Property: Untitled" because events come back without
+  the property title. Titles are now looked up with one property search.
+- `create_deal` and `create_search_profile` replied with "Contact #? →
+  Property #?" and "Contact: none, Active: no", because Propstack returns
+  little more than the new ID. The replies now show what was sent.
+
 ## [1.5.0] — 2026-12-05
 
 ### Added

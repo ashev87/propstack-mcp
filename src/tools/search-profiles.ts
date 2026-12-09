@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PropstackClient } from "../propstack-client.js";
 import type { PropstackSearchProfile, PropstackPaginatedResponse } from "../types/propstack.js";
 import { textResult, errorResult, fmt, fmtPrice, stripUndefined, unwrapNumber, unwrapPropstackValue } from "./helpers.js";
+import { withSentValues } from "./deals.js";
 
 // ── Response formatting ──────────────────────────────────────────────
 
@@ -311,7 +312,11 @@ Use radius search (lat/lng/radius) for "within 5km of Alexanderplatz".`,
           { body: { saved_query: stripUndefined(args) } },
         );
 
-        return textResult(`Search profile created successfully.\n\n${formatSearchProfile(profile)}`);
+        // Propstack answers with little more than the new ID. Show what was
+        // sent for anything the reply leaves out (a new profile is active
+        // unless active: false was sent).
+        const shown = withSentValues(profile, { ...args, active: args.active ?? true });
+        return textResult(`Search profile created successfully.\n\n${formatSearchProfile(shown)}`);
       } catch (err) {
         return errorResult("Search profile", err);
       }

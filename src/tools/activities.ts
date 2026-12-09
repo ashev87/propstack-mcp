@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PropstackClient } from "../propstack-client.js";
-import type { PropstackActivity, PropstackEvent, PropstackPaginatedResponse } from "../types/propstack.js";
+import type { PropstackActivity, PropstackEvent, PropstackPaginatedResponse, PropstackProperty } from "../types/propstack.js";
 import { textResult, errorResult, fmt } from "./helpers.js";
+import { unitLabel } from "./tasks.js";
 
 // ── Response formatting ──────────────────────────────────────────────
 
@@ -33,7 +34,7 @@ function formatActivity(a: PropstackActivity): string {
   }
 
   if (a.property) {
-    lines.push(`Property: ${fmt(a.property.title, "Untitled")} (ID: ${a.property.id})`);
+    lines.push(propertyLine(a.property));
   } else if (a.property_id) {
     lines.push(`Property ID: ${a.property_id}`);
   }
@@ -42,6 +43,39 @@ function formatActivity(a: PropstackActivity): string {
   lines.push(`Date: ${fmt(a.created_at)}`);
 
   return lines.filter(Boolean).join("\n");
+}
+
+/** "Property: <title or address> (ID: n)", or just the ID when Propstack sent neither. */
+function propertyLine(p: Partial<PropstackProperty> & { id: number }): string {
+  const label = unitLabel({ ...p, title: fmt(p.title, "") || undefined } as Partial<PropstackProperty>);
+  return label === "Untitled" ? `Property ID: ${p.id}` : `Property: ${label} (ID: ${p.id})`;
+}
+
+/**
+ * Events come back with the linked property but without its title. Fill the
+ * titles in with one property search by ID. Best effort: on failure the
+ * events are returned as they were.
+ */
+export async function withEventPropertyTitles(client: PropstackClient, events: PropstackEvent[]): Promise<PropstackEvent[]> {
+  const missing = [...new Set(
+    events.filter((e) => e.property && !fmt(e.property.title, "")).map((e) => e.property!.id),
+  )];
+  if (missing.length === 0) return events;
+  try {
+    const res = await client.get<PropstackPaginatedResponse<PropstackProperty> | PropstackProperty[]>("/units", {
+      params: { property_ids: missing, per_page: missing.length, with_meta: 1 },
+    });
+    const list = Array.isArray(res) ? res : (res?.data ?? []);
+    const byId = new Map(list.map((p) => [p.id, p]));
+    return events.map((e) => {
+      const found = e.property ? byId.get(e.property.id) : undefined;
+      return found && e.property && !fmt(e.property.title, "")
+        ? { ...e, property: { ...e.property, ...found } }
+        : e;
+    });
+  } catch {
+    return events;
+  }
 }
 
 function formatEvent(e: PropstackEvent): string {
@@ -63,7 +97,7 @@ function formatEvent(e: PropstackEvent): string {
   }
 
   if (e.property) {
-    lines.push(`Property: ${fmt(e.property.title, "Untitled")} (ID: ${e.property.id})`);
+    lines.push(propertyLine(e.property));
   }
 
   if (fmt(e.body, "")) lines.push(`Notes: ${fmt(e.body)}`);
@@ -216,7 +250,7 @@ Event states:
           "/events",
           { params: args as Record<string, string | number | boolean | undefined> },
         );
-        const events = raw.events ?? [];
+        const events = await withEventPropertyTitles(client, raw.events ?? []);
 
         if (events.length === 0) {
           return textResult("No events found matching your criteria.");

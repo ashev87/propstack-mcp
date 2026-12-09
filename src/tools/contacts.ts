@@ -8,7 +8,7 @@ import { textResult, errorResult, fmt, stripUndefined, validateFields, renderPro
  * Generate search variants for a phone number. Propstack normalizes spaces/dashes
  * but not +49 vs 0 (German formats). Try both to maximize match rate.
  */
-function phoneSearchVariants(phone: string): string[] {
+export function phoneSearchVariants(phone: string): string[] {
   const digits = phone.replace(/\D/g, "");
   if (digits.length === 0) return [phone];
 
@@ -28,7 +28,7 @@ function phoneSearchVariants(phone: string): string[] {
 }
 
 /** Propstack contacts API may return { data, meta } or a raw array depending on endpoint/params. */
-function normalizeContactsResponse(
+export function normalizeContactsResponse(
   raw: PropstackPaginatedResponse<PropstackContact> | PropstackContact[],
 ): PropstackPaginatedResponse<PropstackContact> {
   if (Array.isArray(raw)) {
