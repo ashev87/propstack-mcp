@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-09
+
 ### Added
 - `search_activities` filters by period: `starts_at_from` / `starts_at_to`
   (the activity's own date) and `original_created_at_from` /
