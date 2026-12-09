@@ -49,6 +49,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",
     "dotenv": "^17.3.1",
+    "unpdf": "1.8.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
