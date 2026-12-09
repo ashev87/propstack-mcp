@@ -5,6 +5,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-09
+
 ### Added
 - `smart_lead_intake` accepts `deal_stage_id` (and `deal_pipeline_id`) to
   choose the stage of the deal it creates.
