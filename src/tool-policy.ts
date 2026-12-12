@@ -13,8 +13,14 @@ export type ToolKind = "read" | "write" | "destructive";
 const READ_PREFIXES = ["search_", "get_", "list_", "match_"];
 const READ_NAMES = new Set(["full_contact_360", "property_performance_report", "pipeline_summary"]);
 
+/** Writes that cannot be taken back once they run, though their name is not delete_. */
+const DESTRUCTIVE_NAMES = new Set(["send_email"]);
+
+/** Writes that leave the same end state when repeated with the same arguments. */
+const IDEMPOTENT_PREFIXES = ["update_", "delete_"];
+
 export function toolKind(name: string): ToolKind {
-  if (name.startsWith("delete_")) return "destructive";
+  if (name.startsWith("delete_") || DESTRUCTIVE_NAMES.has(name)) return "destructive";
   if (READ_NAMES.has(name) || READ_PREFIXES.some((p) => name.startsWith(p))) return "read";
   return "write";
 }
@@ -74,6 +80,7 @@ export interface ToolAnnotations {
   title: string;
   readOnlyHint: boolean;
   destructiveHint: boolean;
+  idempotentHint: boolean;
   openWorldHint: boolean;
 }
 
@@ -84,6 +91,9 @@ export function annotationsFor(name: string): ToolAnnotations {
     title: titleFor(name),
     readOnlyHint: kind === "read",
     destructiveHint: kind === "destructive",
+    // Reads never change anything; updates and deletes repeated with the same
+    // arguments change nothing more. Creates, uploads and sends add a new item each time.
+    idempotentHint: kind === "read" || IDEMPOTENT_PREFIXES.some((p) => name.startsWith(p)),
     // Every tool talks to the Propstack API, an external system.
     openWorldHint: true,
   };

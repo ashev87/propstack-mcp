@@ -10,7 +10,7 @@ describe("toolKind", () => {
     expect(toolKind("match_contacts_to_property")).toBe("read");
     expect(toolKind("create_contact")).toBe("write");
     expect(toolKind("smart_lead_intake")).toBe("write");
-    expect(toolKind("send_email")).toBe("write");
+    expect(toolKind("send_email")).toBe("destructive");
     expect(toolKind("delete_image")).toBe("destructive");
   });
 
@@ -61,5 +61,25 @@ describe("annotationsFor", () => {
     expect(annotationsFor("get_contact")).toMatchObject({ title: "Get contact", readOnlyHint: true, destructiveHint: false });
     expect(annotationsFor("create_deal")).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(annotationsFor("delete_webhook")).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(annotationsFor("send_email")).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false });
+  });
+
+  it("sets idempotentHint for reads, updates and deletes only", () => {
+    expect(annotationsFor("search_contacts").idempotentHint).toBe(true);
+    expect(annotationsFor("update_deal").idempotentHint).toBe(true);
+    expect(annotationsFor("delete_contact").idempotentHint).toBe(true);
+    expect(annotationsFor("create_contact").idempotentHint).toBe(false);
+    expect(annotationsFor("upload_image").idempotentHint).toBe(false);
+    expect(annotationsFor("smart_lead_intake").idempotentHint).toBe(false);
+  });
+
+  it("declares all four hints as booleans on every registered tool", () => {
+    const { tools } = createServer({ apiKey: "", policy: OPEN_POLICY });
+    for (const name of tools.registered) {
+      const a = annotationsFor(name);
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) {
+        expect(typeof a[hint], `${name}.${hint}`).toBe("boolean");
+      }
+    }
   });
 });
