@@ -5,6 +5,21 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.8.1] — 2026-12-12
+
+### Security
+- Bumped `@modelcontextprotocol/sdk`, `zod` and `vitest` to their latest
+  versions. Fixes 5 high-severity advisories in runtime dependencies
+  (GHSA-22jm-h49p-29qw, GHSA-46jr-4wx8-v453, GHSA-6qxp-vccf-f47h,
+  GHSA-f897-62hf-6gxq, GHSA-mrhx-c7xc-m3w5). `npm audit`: 0 vulnerabilities.
+
+### Changed
+- Every tool now declares all four MCP annotation hints. Added
+  `idempotentHint` (true for reads, `update_*` and `delete_*`).
+- `send_email` is marked `destructiveHint: true`: a sent email cannot be
+  taken back, so clients ask before sending. It is also left out in
+  `PROPSTACK_READONLY` mode, as before.
+
 ## [1.8.0] — 2026-12-09
 
 ### Added
