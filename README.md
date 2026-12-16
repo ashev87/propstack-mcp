@@ -147,7 +147,7 @@ Get your Propstack API key:
 
 `delete_image` and the `position` / `is_floorplan` options of `update_image` use the Propstack **API V2 (beta)**, because the V1 API does not document these operations. V2 accepts the same API key; all other tools use V1.
 
-## Available Tools (60)
+## Available Tools (64)
 
 ### Contacts (Kontakte)
 
@@ -270,6 +270,7 @@ Get your Propstack API key:
 | `property_performance_report` | Days on market, inquiry count, pipeline breakdown, activity summary |
 | `pipeline_summary` | Deals per stage, total values, stale deals needing attention |
 | `smart_lead_intake` | Full lead workflow: dedup, create/update, log notes, deal, reminder |
+| `create_acquisition_lead` | Price-cut listing found elsewhere (CASAFARI, ImmoScout24, …) → acquisition lead: duplicate check by source URL, property in "Akquise" status, German price-history note, "Eigentümer kontaktieren" to-do. [Setup](#acquisition-leads--akquise-leads) |
 | `match_contacts_to_property` | Find buyers whose search profiles match a property |
 | `match_properties_to_contact` | Reverse matching: find properties that fit a contact's search profiles |
 
@@ -281,6 +282,31 @@ Get your Propstack API key:
 | `create_webhook` | Subscribe to CRM events (CLIENT_CREATED, PROPERTY_UPDATED, etc.) |
 | `delete_webhook` | Remove a webhook subscription |
 | `get_contact_favorites` | Get properties a contact has favorited |
+
+### Acquisition leads / Akquise-Leads
+
+`create_acquisition_lead` turns a price-cut listing into an acquisition lead
+in one call. One-time setup in Propstack:
+
+1. **Custom field for the listing URL.** Verwaltung → Custom Felder →
+   Objekte: create a **Text** (String) field named `source_url`. The tool
+   stores the listing URL there and checks it first: Propstack filters custom
+   fields with `cf_source_url=<url>&exact=1`, an exact, case-sensitive match on
+   the whole value (documented for URLs). Archived properties count too.
+   Another field name? Set `PROPSTACK_SOURCE_URL_FIELD=<name>`. Without the
+   field the tool creates nothing and says what is missing.
+2. **Property status "Akquise".** The tool picks the one status whose name
+   contains Akquise/Acquisition (`get_property_statuses`). None or several:
+   it stops and asks for `status_id`.
+
+Running the same list twice is safe: known URLs come back as
+`skipped_duplicate` with the existing property ID. If the note or the to-do
+fails after the property was created, the result says `partial_failure`
+and lists what exists and what is missing.
+
+> **Du:** Lege diese drei Preissenkungen aus CASAFARI als Akquise-Leads an: …
+>
+> **KI:** *ruft `create_acquisition_lead` dreimal auf* — 3 Objekte im Status Akquise angelegt, je mit Preishistorie und Aufgabe „Eigentümer kontaktieren" (fällig übermorgen).
 
 ## Self-hosting for teams
 
@@ -321,6 +347,7 @@ Works in both stdio and HTTP mode:
 | `PROPSTACK_READONLY=true` | Only read tools (search, get, list, match, reports). No create, update, send, upload or delete |
 | `PROPSTACK_TOOLS=a,b,c` | Only these tools |
 | `PROPSTACK_DISABLED_TOOLS=x,y` | Never these tools, e.g. `delete_contact,send_email` |
+| `PROPSTACK_SOURCE_URL_FIELD` | Property custom field that holds the listing URL for `create_acquisition_lead` (default `source_url`) |
 
 A common team setup: Claude gets a **read-only** connector, and writes go
 through a few fixed n8n workflows that check the data and log every run.

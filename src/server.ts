@@ -17,6 +17,7 @@ import { registerLookupTools } from "./tools/lookups.js";
 import { registerCompositeTools } from "./tools/composites.js";
 import { registerImageTools } from "./tools/images.js";
 import { registerAdminTools } from "./tools/admin.js";
+import { registerAcquisitionTools } from "./tools/acquisition.js";
 
 // Single source of truth for the version advertised to MCP clients.
 const require = createRequire(import.meta.url);
@@ -54,6 +55,7 @@ export function createServer({ apiKey, policy = OPEN_POLICY }: ServerOptions): {
   registerRelationshipTools(server, client);
   registerLookupTools(server, client);
   registerCompositeTools(server, client);
+  registerAcquisitionTools(server, client);
   registerAdminTools(server, client);
 
   return { server: base, tools: result };
