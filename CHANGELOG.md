@@ -5,6 +5,20 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.9.0] — 2026-12-16
+
+### Added
+- `create_acquisition_lead`: turns a price-cut listing found elsewhere
+  (CASAFARI, ImmoScout24, ...) into an acquisition lead in one call. Checks
+  for duplicates first by the listing URL, stored in a property custom field
+  (default `source_url`, exact match via `cf_<name>` + `exact=1`, archived
+  properties included); a known URL returns `skipped_duplicate` with the
+  existing ID and creates nothing. Otherwise it creates the property (BUY,
+  the account's "Akquise" status, title "Akquise: <Straße Nr>, <Ort> (−X %)"),
+  a German price-history note and the to-do "Eigentümer kontaktieren". If the
+  note or the to-do fails, the result is `partial_failure` and names what
+  exists and what is missing. New optional setting `PROPSTACK_SOURCE_URL_FIELD`.
+
 ## [1.8.1] — 2026-12-12
 
 ### Security
