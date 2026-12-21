@@ -12,7 +12,9 @@ name: Auto release
 # other workflows; workflow_dispatch is the exception. Publishing stays in
 # release.yml, so npm trusted publishing keeps working as configured.
 #
-# Nothing under [Unreleased] (docs, CI, refactors) = no release.
+# Nothing under [Unreleased] (docs, CI, refactors) = no release, unless the
+# version in package.json was bumped by hand and has no tag yet: then that
+# version is tagged as it is and published (steps 2-3 without the bump).
 
 on:
   push:
@@ -45,9 +47,38 @@ jobs:
         id: plan
         run: node scripts/release-plan.mjs >> "$GITHUB_OUTPUT"
 
+      # A PR that already bumped package.json and moved its changelog entries
+      # under the new version leaves [Unreleased] empty, so there is nothing
+      # to bump. If that version has no tag yet, tag it as it is and publish.
+      - name: Version bumped by hand but not released?
+        id: untagged
+        if: steps.plan.outputs.bump == ''
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          SRV=$(node -p "require('./server.json').version")
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "v$VERSION is already tagged: nothing to do."
+          elif [ "$VERSION" != "$SRV" ]; then
+            echo "::error::package.json is $VERSION but server.json is $SRV. Run scripts/sync-server-json.mjs."
+            exit 1
+          else
+            echo "v$VERSION is not tagged yet: releasing it as is."
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Test
-        if: steps.plan.outputs.bump != ''
+        if: steps.plan.outputs.bump != '' || steps.untagged.outputs.version != ''
         run: npm ci && npm run build && npm test
+
+      - name: Tag the hand-bumped version
+        if: steps.untagged.outputs.version != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TAG="v${{ steps.untagged.outputs.version }}"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Bump version, update changelog, commit and tag
         if: steps.plan.outputs.bump != ''
@@ -65,7 +96,7 @@ jobs:
           echo "TAG=v$VERSION" >> "$GITHUB_ENV"
 
       - name: Start publishing
-        if: steps.plan.outputs.bump != ''
+        if: steps.plan.outputs.bump != '' || steps.untagged.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
